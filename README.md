@@ -18,7 +18,7 @@ There are many libraries and frameworks available for working with LLMs. Here’
 *   **Jinja2 Templating:** Use the power of Jinja2 templates to create dynamic prompts for your LLMs.
 *   **Caching:** Built-in support for Redis caching to save time and reduce costs.
 *   **Execution Logging:** Automatically log program executions to a SQLite database for analysis and debugging.
-*   **Streaming:** Support for streaming responses from the LLM.
+*   **Streaming:** `stream()` yields a `tool_result` or `tool_error` for each completed tool call, then streams the model’s answer using those results.
 *   **Extensible with Tools:** Extend the functionality of your programs by adding custom tools (functions) that the LLM can call.
 *   **Batch Processing:** Process multiple inputs in parallel for improved performance.
 *   **CLI for Dataset Generation:** A command-line interface to generate instruction datasets for LLM fine-tuning from your logged data.
@@ -220,7 +220,7 @@ llmprogram run program.yaml --inputs inputs.json --output result.json
 *   `--inputs`, `-i`: Path to JSON/YAML file containing inputs.
 *   `--input-json`: JSON string of inputs.
 *   `--output`, `-o`: Path to output file (default: stdout).
-*   `--stream`, `-s`: Stream the response.
+*   `--stream`, `-s`: Print content as it arrives. For programs with tools, the CLI prints `Tool '<name>' result: ...` or `Tool '<name>' error: ...` before the final answer. Only content goes into the output file.
 
 ### `generate-yaml`
 

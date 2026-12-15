@@ -694,110 +694,96 @@ class LLMProgram:
         else:
             raise ValueError(f"Tool {tool_name} has no function implementation")
     
-    async def stream(self, **kwargs) -> AsyncGenerator[Dict[str, Any], None]:
-        """Execute the LLM program with streaming support."""
+    @staticmethod
+    def _content_event(text: str) -> dict[str, Any]:
+        """Keep the same JSON and plain-text events for both streams."""
         try:
-            # Validate input against schema
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            data = {"content": text}
+        return {"type": "content", "data": data}
+
+    async def stream(self, **kwargs: Any) -> AsyncGenerator[dict[str, Any], None]:
+        """Stream content, completed tool results or errors, and the final answer."""
+        try:
             self._validate_input(kwargs)
-            
-            # Render the template
-            user_prompt = self._render_template(**kwargs)
-            
-            # Prepare messages and tools for API call
-            messages = [
-                {"role": "system", "content": self.config['system_prompt']},
-                {"role": "user", "content": user_prompt}
+            messages: list[dict[str, Any]] = [
+                {"role": "system", "content": self.config["system_prompt"]},
+                {"role": "user", "content": self._render_template(**kwargs)},
             ]
-            
-            # Add tools if available
-            tools_config = None
-            if self.tools:
-                tools_config = [{"type": "function", "function": tool} for tool in self.tools]
-            
-            # Make the streaming API call
+            model = self.config["model"]
+            options: dict[str, Any] = {
+                "model": model["name"],
+                "temperature": model["temperature"],
+                "max_tokens": model["max_tokens"],
+                "stream": True,
+            }
+            if model.get("response_format"):
+                options["response_format"] = {"type": model["response_format"]}
+
+            # The local callback isn't part of the serializable function schema.
+            tools = [
+                {"type": "function", "function": {k: v for k, v in tool.items() if k != "function"}}
+                for tool in self.tools
+            ]
             stream = await self.client.chat.completions.create(
-                model=self.config['model']['name'],
-                messages=messages,
-                temperature=self.config['model']['temperature'],
-                max_tokens=self.config['model']['max_tokens'],
-                stream=True,
-                tools=tools_config
+                messages=messages, tools=tools or None, **options
             )
-            
-            # Track tool calls
-            current_tool_calls = []
-            current_tool_call_id = None
-            
-            # Stream the responses
+            pending: dict[int, dict[str, Any]] = {}
+            content = []
+            finished = False
             async for chunk in stream:
-                if chunk.choices[0].delta.tool_calls:
-                    # Handle tool call deltas
-                    for tool_call in chunk.choices[0].delta.tool_calls:
-                        if tool_call.id:
-                            current_tool_call_id = tool_call.id
-                            current_tool_calls.append({
-                                'id': tool_call.id,
-                                'name': tool_call.function.name,
-                                'arguments': tool_call.function.arguments
-                            })
-                        elif current_tool_call_id:
-                            # Append to existing tool call arguments
-                            for tc in current_tool_calls:
-                                if tc['id'] == current_tool_call_id:
-                                    tc['arguments'] += tool_call.function.arguments
-                    
-                    # If we have complete tool calls, execute them
-                    if current_tool_calls:
-                        for tool_call in current_tool_calls:
-                            try:
-                                # Execute the tool function
-                                tool_args = json.loads(tool_call['arguments'])
-                                tool_result = await self._execute_tool(tool_call['name'], tool_args)
-                                
-                                # Add tool response to messages
-                                messages.append({
-                                    "role": "tool",
-                                    "tool_call_id": tool_call['id'],
-                                    "content": json.dumps(tool_result)
-                                })
-                                
-                                # Yield tool result
-                                yield {
-                                    "type": "tool_result",
-                                    "tool_name": tool_call['name'],
-                                    "result": tool_result
-                                }
-                            except Exception as e:
-                                logger.error(f"Tool execution failed: {str(e)}")
-                                yield {
-                                    "type": "tool_error",
-                                    "tool_name": tool_call['name'],
-                                    "error": str(e)
-                                }
-                        
-                        # Clear tool calls after execution
-                        current_tool_calls = []
-                        current_tool_call_id = None
-                
-                elif chunk.choices[0].delta.content:
-                    try:
-                        # Try to parse each chunk as JSON
-                        result = json.loads(chunk.choices[0].delta.content)
-                        yield {
-                            "type": "content",
-                            "data": result
-                        }
-                    except json.JSONDecodeError:
-                        # If not valid JSON, yield the raw content
-                        yield {
-                            "type": "content",
-                            "data": {"content": chunk.choices[0].delta.content}
-                        }
-            
-        except Exception as e:
-            logger.error(f"Streaming execution failed: {str(e)}")
-            raise LLMProgramError(f"Streaming execution failed: {str(e)}")
-    
+                if not chunk.choices:
+                    continue
+                choice = chunk.choices[0]
+                delta = choice.delta
+                if delta.content:
+                    if self.tools:
+                        content.append(delta.content)
+                    yield self._content_event(delta.content)
+                for part in delta.tool_calls or []:
+                    call = pending.setdefault(
+                        part.index, {"type": "function", "function": {"name": "", "arguments": ""}}
+                    )
+                    if part.id:
+                        call["id"] = part.id
+                    if part.function:
+                        call["function"]["name"] += part.function.name or ""
+                        call["function"]["arguments"] += part.function.arguments or ""
+                if choice.finish_reason == "tool_calls":
+                    finished = True
+
+            # A truncated stream can still contain valid JSON. Don't run it.
+            if not finished or not pending:
+                return
+            calls = [pending[index] for index in sorted(pending)]
+            if any(not call.get("id") or not call["function"]["name"] for call in calls):
+                raise ValueError("Streamed tool call is missing an id or name")
+            self.metrics["tool_calls"] += len(calls)
+            messages = messages + [
+                {"role": "assistant", "content": "".join(content) or None, "tool_calls": calls}
+            ]
+            for call in calls:
+                name = call["function"]["name"]
+                try:
+                    args = json.loads(call["function"]["arguments"])
+                    result = await self._execute_tool(name, args)
+                    reply = json.dumps(result)
+                    yield {"type": "tool_result", "tool_name": name, "result": result}
+                except Exception as exc:
+                    logger.error("Tool execution failed: %s", exc)
+                    reply = json.dumps({"error": str(exc)})
+                    yield {"type": "tool_error", "tool_name": name, "error": str(exc)}
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": reply})
+
+            final = await self.client.chat.completions.create(messages=messages, **options)
+            async for chunk in final:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield self._content_event(chunk.choices[0].delta.content)
+        except Exception as exc:
+            logger.error("Streaming execution failed: %s", exc)
+            raise LLMProgramError(f"Streaming execution failed: {exc}") from exc
+
     def get_metrics(self) -> Dict[str, Any]:
         """Get the current program metrics."""
         return self.metrics
