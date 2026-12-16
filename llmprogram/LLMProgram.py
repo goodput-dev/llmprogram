@@ -1,3 +1,4 @@
+import copy
 import os
 import yaml
 import json
@@ -371,11 +372,14 @@ class LLMProgram:
                 if time.time() - self._local_cache_timestamps[cache_key] <= self._local_cache_ttl:
                     self.metrics['cache_hits'] += 1
                     logger.info(f"Local cache hit for program {self.program_path}")
-                    result = self._local_cache[cache_key]
+                    # Return a copy so callers cannot mutate the cached
+                    # entry, and drop any stale log_id from it.
+                    result = copy.deepcopy(self._local_cache[cache_key])
+                    result.pop('log_id', None)
 
                     # Log the cached execution
                     execution_time = time.time() - start_time
-                    await self.logger.log_execution(
+                    log_id = await self.logger.log_execution(
                         function_input=kwargs,
                         function_output=result,
                         llm_input=user_prompt,
@@ -384,6 +388,7 @@ class LLMProgram:
                         response_metadata={'cache_hit': True, 'cache_source': 'local'},
                         execution_time=execution_time
                     )
+                    result['log_id'] = log_id
 
                     # Track analytics for cache hit
                     await self._track_cache_hit_analytics(start_time, kwargs)
@@ -406,14 +411,20 @@ class LLMProgram:
                 self.metrics['cache_hits'] += 1
                 logger.info(f"Redis cache hit for program {self.program_path}")
 
+                # Work on a copy without any stale log_id, and keep a
+                # separate copy in the local cache so caller mutations
+                # cannot leak into either cache.
+                cached_response = copy.deepcopy(cached_response)
+                cached_response.pop('log_id', None)
+
                 # Update local cache
                 async with self._cache_lock:
-                    self._local_cache[cache_key] = cached_response
+                    self._local_cache[cache_key] = copy.deepcopy(cached_response)
                     self._local_cache_timestamps[cache_key] = time.time()
 
                 # Log the cached execution
                 execution_time = time.time() - start_time
-                await self.logger.log_execution(
+                log_id = await self.logger.log_execution(
                     function_input=kwargs,
                     function_output=cached_response,
                     llm_input=user_prompt,
@@ -422,6 +433,7 @@ class LLMProgram:
                     response_metadata={'cache_hit': True, 'cache_source': 'redis'},
                     execution_time=execution_time
                 )
+                cached_response['log_id'] = log_id
 
                 # Track analytics for cache hit
                 await self._track_cache_hit_analytics(start_time, kwargs)
@@ -460,15 +472,21 @@ class LLMProgram:
         if not cache_key or not self.cache_manager:
             return
 
+        # Cache a copy without log_id: the caller adds its own log_id to
+        # the original dict after this returns, and that must not leak
+        # into the cached entry.
+        cached_result = copy.deepcopy(result)
+        cached_result.pop('log_id', None)
+
         # Store in Redis (with error handling)
         try:
-            await self.cache_manager.set(cache_key, result)
+            await self.cache_manager.set(cache_key, copy.deepcopy(cached_result))
         except Exception as e:
             logger.warning(f"Failed to store in Redis cache: {str(e)}")
 
         # Store in local cache
         async with self._cache_lock:
-            self._local_cache[cache_key] = result
+            self._local_cache[cache_key] = cached_result
             self._local_cache_timestamps[cache_key] = time.time()
 
     async def batch_process(self, inputs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
