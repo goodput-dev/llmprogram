@@ -302,6 +302,29 @@ class TestGenerateYamlProgram:
             assert call_args["example_input"] == example_input
             assert call_args["example_output"] == example_output
 
+    @pytest.mark.asyncio
+    async def test_generate_yaml_program_inline_config(self, capsys):
+        """Without examples/yaml_generator.yaml, an inline config file is used."""
+        loaded = {}
+
+        def fake_program(path, api_key=None):
+            with open(path) as f:
+                loaded.update(yaml.safe_load(f))
+            program = AsyncMock()
+            program.__aenter__.return_value = program
+            program.return_value = {"yaml_content": "name: inline"}
+            return program
+
+        with (
+            patch("llmprogram.cli.Path.exists", return_value=False),
+            patch("llmprogram.cli.LLMProgram", side_effect=fake_program),
+        ):
+            await generate_yaml_program("Summarise text")
+
+        assert loaded["name"] == "yaml_generator"
+        assert loaded["output_schema"]["required"] == ["yaml_content"]
+        assert "name: inline" in capsys.readouterr().out
+
 
 class TestShowAnalytics:
     """Test analytics display functionality."""

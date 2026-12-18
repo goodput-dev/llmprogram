@@ -79,19 +79,20 @@ class TokenUsageStats(BaseModel):
     unique_users: int
 
 
-def create_pydantic_model_from_schema(schema: dict[str, Any], model_name: str) -> BaseModel:
+def create_pydantic_model_from_schema(schema: dict[str, Any], model_name: str) -> type[BaseModel]:
     """Create a Pydantic model from a JSON schema."""
     # This is a simplified implementation that handles basic types
     # A full implementation would need to handle all JSON schema features
     properties = schema.get("properties", {})
     required = set(schema.get("required", []))
 
-    fields = {}
+    fields: dict[str, Any] = {}
     for prop_name, prop_schema in properties.items():
         prop_type = prop_schema.get("type")
         is_required = prop_name in required
 
         # Map JSON schema types to Python types
+        field_type: Any
         if prop_type == "string":
             field_type = str
         elif prop_type == "integer":
@@ -166,7 +167,7 @@ def create_app(
     app.state.analytics_db_path = analytics_db_path
 
     @app.on_event("shutdown")
-    async def shutdown_event():
+    async def shutdown_event() -> None:
         """Cleanup resources on app shutdown."""
         for program in programs.values():
             try:
@@ -175,7 +176,7 @@ def create_app(
                 pass
 
     @app.get("/")
-    async def root():
+    async def root() -> dict[str, Any]:
         """Root endpoint with API information."""
         return {
             "message": "LLM Program API",
@@ -185,7 +186,7 @@ def create_app(
         }
 
     @app.get("/programs", response_model=list[ProgramInfo])
-    async def list_programs():
+    async def list_programs() -> list[ProgramInfo]:
         """List all available programs."""
         program_infos = []
         for name, program in programs.items():
@@ -204,7 +205,7 @@ def create_app(
         return program_infos
 
     @app.get("/programs/{program_name}")
-    async def get_program_info(program_name: str):
+    async def get_program_info(program_name: str) -> dict[str, Any]:
         """Get detailed information about a specific program."""
         if program_name not in programs:
             raise HTTPException(status_code=404, detail="Program not found")
@@ -221,7 +222,7 @@ def create_app(
         response_model=ProgramResponse,
         description="Run a specific program",
     )
-    async def run_program(program_name: str, request: ProgramRequest):
+    async def run_program(program_name: str, request: ProgramRequest) -> ProgramResponse:
         if program_name not in programs:
             raise HTTPException(status_code=404, detail="Program not found")
 
@@ -242,7 +243,7 @@ def create_app(
         model_name: str | None = Query(None),
         start_date: str | None = Query(None),
         end_date: str | None = Query(None),
-    ):
+    ) -> list[LLMCallStats]:
         """Get LLM call statistics."""
         try:
             analytics_engine = await get_analytics_engine(app.state.analytics_db_path)
@@ -261,7 +262,7 @@ def create_app(
         program_name: str | None = Query(None),
         start_date: str | None = Query(None),
         end_date: str | None = Query(None),
-    ):
+    ) -> list[ProgramUsageStats]:
         """Get program usage statistics."""
         try:
             analytics_engine = await get_analytics_engine(app.state.analytics_db_path)
@@ -280,7 +281,7 @@ def create_app(
         model_name: str | None = Query(None),
         start_date: str | None = Query(None),
         end_date: str | None = Query(None),
-    ):
+    ) -> list[TokenUsageStats]:
         """Get token usage statistics."""
         try:
             analytics_engine = await get_analytics_engine(app.state.analytics_db_path)
@@ -305,7 +306,7 @@ def run_server(
     host: str = "127.0.0.1",
     port: int = 8000,
     reload: bool = False,
-):
+) -> None:
     """Run the FastAPI server."""
     app = create_app(programs_directory, analytics_db_path)
     uvicorn.run(app, host=host, port=port, reload=reload)

@@ -9,7 +9,8 @@ import uuid
 from collections.abc import AsyncGenerator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, cast
 
 import aiosqlite
 import yaml
@@ -17,6 +18,13 @@ from jinja2 import Template
 from jsonschema import ValidationError as JsonSchemaValidationError
 from jsonschema import validate
 from openai import AsyncOpenAI
+from openai.types.chat import (
+    ChatCompletionMessageFunctionToolCallParam,
+    ChatCompletionMessageParam,
+    ChatCompletionToolParam,
+)
+from openai.types.chat.completion_create_params import ResponseFormat
+from openai.types.shared_params import FunctionDefinition
 from redis.asyncio import Redis
 
 from llmprogram.analytics import get_analytics_engine
@@ -41,11 +49,11 @@ class SQLiteLogger:
         # Use custom db path if provided, otherwise use default location
         self.db_path = Path(db_path) if db_path else Path(program_path).with_suffix(".db")
         self._initialized = False
-        self._queue = asyncio.Queue()
-        self._worker_task = None
+        self._queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._worker_task: asyncio.Task[None] | None = None
         self._shutdown_event = asyncio.Event()
 
-    async def _ensure_initialized(self):
+    async def _ensure_initialized(self) -> None:
         """Ensure database is initialized with proper schema."""
         if not self._initialized:
             async with aiosqlite.connect(self.db_path) as db:
@@ -67,7 +75,7 @@ class SQLiteLogger:
             # Start the background worker
             self._worker_task = asyncio.create_task(self._process_queue())
 
-    async def _process_queue(self):
+    async def _process_queue(self) -> None:
         """Process queued log entries in the background."""
         while not self._shutdown_event.is_set():
             try:
@@ -114,11 +122,12 @@ class SQLiteLogger:
         function_version: str,
         response_metadata: dict[str, Any],
         execution_time: float,
-    ):
+    ) -> str:
         """Log a program execution asynchronously."""
         await self._ensure_initialized()
+        log_id = str(uuid.uuid4())
         log_entry = {
-            "id": str(uuid.uuid4()),
+            "id": log_id,
             "timestamp": time.time(),
             "function_input": function_input,
             "function_output": function_output,
@@ -129,9 +138,9 @@ class SQLiteLogger:
             "execution_time": execution_time,
         }
         await self._queue.put(log_entry)
-        return log_entry["id"]
+        return log_id
 
-    async def close(self):
+    async def close(self) -> None:
         """Close the logger and wait for pending operations."""
         if self._worker_task:
             # Let the worker drain the queue before signalling shutdown, so
@@ -171,10 +180,10 @@ class RedisCacheManager:
         """
         self.redis_url = redis_url
         self.ttl = ttl
-        self._redis = None
+        self._redis: Redis | None = None
         self._initialized = False
 
-    async def _ensure_connection(self):
+    async def _ensure_connection(self) -> None:
         """Ensure Redis connection is established."""
         if not self._initialized:
             try:
@@ -190,7 +199,7 @@ class RedisCacheManager:
                 self._redis = None
                 self._initialized = False
 
-    def _generate_cache_key(self, prompt: str, model_config: dict[str, Any], **kwargs) -> str:
+    def _generate_cache_key(self, prompt: str, model_config: dict[str, Any], **kwargs: Any) -> str:
         """Generate a unique cache key based on the prompt, model config, and parameters."""
         cache_data = {
             "prompt": prompt,
@@ -215,7 +224,8 @@ class RedisCacheManager:
         try:
             cached_data = await self._redis.get(key)
             if cached_data:
-                return json.loads(cached_data)
+                cached: dict[str, Any] = json.loads(cached_data)
+                return cached
             return None
         except Exception as e:
             logger.warning(f"Failed to retrieve from Redis cache: {str(e)}")
@@ -246,7 +256,7 @@ class RedisCacheManager:
         except Exception as e:
             logger.warning(f"Failed to clear Redis cache: {str(e)}")
 
-    async def close(self):
+    async def close(self) -> None:
         """Close Redis connection."""
         if self._redis:
             await self._redis.aclose()
@@ -265,7 +275,7 @@ class LLMProgram:
         tools: list[dict[str, Any]] | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
-    ):
+    ) -> None:
         """Initialize an LLM program from a YAML file.
 
         Args:
@@ -291,9 +301,9 @@ class LLMProgram:
             "tool_calls": 0,
         }
         self.max_workers = max_workers
-        self._local_cache = {}
+        self._local_cache: dict[str, dict[str, Any]] = {}
         self._local_cache_ttl = 300  # 5 minutes
-        self._local_cache_timestamps = {}
+        self._local_cache_timestamps: dict[str, float] = {}
         self._thread_pool = ThreadPoolExecutor(max_workers=max_workers)
         # Initialize SQLite logger with optional custom db path from config
         db_path = self.config.get("database", {}).get("path")
@@ -302,11 +312,16 @@ class LLMProgram:
         self.tools = tools or []
         self._cache_lock = asyncio.Lock()  # For thread-safe cache operations
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> "LLMProgram":
         """Async context manager entry."""
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         """Async context manager exit."""
         if self.cache_manager:
             await self.cache_manager.close()
@@ -320,9 +335,10 @@ class LLMProgram:
     def _load_config(self) -> dict[str, Any]:
         """Load the program configuration from YAML."""
         with open(self.program_path) as f:
-            return yaml.safe_load(f)
+            config: dict[str, Any] = yaml.safe_load(f)
+        return config
 
-    def _render_template(self, **kwargs) -> str:
+    def _render_template(self, **kwargs: Any) -> str:
         """Render the template with the given variables."""
         template = Template(self.config["template"])
         return template.render(**kwargs)
@@ -355,13 +371,13 @@ class LLMProgram:
             cost_per_1k_tokens = 0.002  # Example rate
             self.metrics["total_cost"] += (response.usage.total_tokens / 1000) * cost_per_1k_tokens
 
-    def _generate_cache_key(self, user_prompt: str, **kwargs) -> str | None:
+    def _generate_cache_key(self, user_prompt: str, **kwargs: Any) -> str | None:
         """Generate cache key if caching is enabled."""
         if not self.cache_manager:
             return None
         return self.cache_manager._generate_cache_key(user_prompt, self.config["model"], **kwargs)
 
-    async def _clean_local_cache(self):
+    async def _clean_local_cache(self) -> None:
         """Clean expired entries from local cache."""
         if not self.cache_manager:
             return
@@ -381,7 +397,7 @@ class LLMProgram:
                 logger.debug(f"Cleaned {len(expired_keys)} expired cache entries")
 
     async def _check_local_cache(
-        self, cache_key: str, start_time: float, kwargs: dict[str, Any], user_prompt: str
+        self, cache_key: str | None, start_time: float, kwargs: dict[str, Any], user_prompt: str
     ) -> dict[str, Any] | None:
         """Check local cache and return result if found."""
         if not cache_key or not self.cache_manager:
@@ -421,7 +437,7 @@ class LLMProgram:
         return None
 
     async def _check_redis_cache(
-        self, cache_key: str, start_time: float, kwargs: dict[str, Any], user_prompt: str
+        self, cache_key: str | None, start_time: float, kwargs: dict[str, Any], user_prompt: str
     ) -> dict[str, Any] | None:
         """Check Redis cache and return result if found."""
         if not cache_key or not self.cache_manager:
@@ -466,7 +482,7 @@ class LLMProgram:
 
         return None
 
-    async def _track_cache_hit_analytics(self, start_time: float, kwargs: dict[str, Any]):
+    async def _track_cache_hit_analytics(self, start_time: float, kwargs: dict[str, Any]) -> None:
         """Track analytics for cache hits."""
         try:
             execution_time = time.time() - start_time
@@ -489,7 +505,7 @@ class LLMProgram:
         except Exception as e:
             logger.error(f"Failed to track cache hit analytics: {str(e)}")
 
-    async def _store_in_cache(self, cache_key: str, result: dict[str, Any]):
+    async def _store_in_cache(self, cache_key: str | None, result: dict[str, Any]) -> None:
         """Store result in both Redis and local cache."""
         if not cache_key or not self.cache_manager:
             return
@@ -525,7 +541,22 @@ class LLMProgram:
         results = await asyncio.gather(*tasks)
         return results
 
-    async def __call__(self, **kwargs) -> dict[str, Any]:
+    def _tool_params(self) -> list[ChatCompletionToolParam]:
+        """Function schemas for the API; the local callback is not sent."""
+        return [
+            {
+                "type": "function",
+                "function": cast(
+                    FunctionDefinition, {k: v for k, v in tool.items() if k != "function"}
+                ),
+            }
+            for tool in self.tools
+        ]
+
+    def _response_format(self) -> ResponseFormat:
+        return cast(ResponseFormat, {"type": self.config["model"]["response_format"]})
+
+    async def __call__(self, **kwargs: Any) -> dict[str, Any]:
         """Execute the LLM program with the given inputs."""
         try:
             start_time = time.time()
@@ -555,22 +586,13 @@ class LLMProgram:
                 return cached_result
 
             # Prepare messages and tools for API call
-            messages = [
+            messages: list[ChatCompletionMessageParam] = [
                 {"role": "system", "content": self.config["system_prompt"]},
                 {"role": "user", "content": user_prompt},
             ]
-
-            # Add tools if available
-            tools_config = None
+            options: dict[str, Any] = {}
             if self.tools:
-                # The local callback isn't part of the serializable function schema.
-                tools_config = [
-                    {
-                        "type": "function",
-                        "function": {k: v for k, v in tool.items() if k != "function"},
-                    }
-                    for tool in self.tools
-                ]
+                options["tools"] = self._tool_params()
 
             # Make the API call
             response = await self.client.chat.completions.create(
@@ -578,30 +600,49 @@ class LLMProgram:
                 messages=messages,
                 temperature=self.config["model"]["temperature"],
                 max_tokens=self.config["model"]["max_tokens"],
-                response_format={"type": self.config["model"]["response_format"]},
-                tools=tools_config,
+                response_format=self._response_format(),
+                **options,
             )
 
             # Handle tool calls if present
-            if response.choices[0].message.tool_calls:
-                self.metrics["tool_calls"] += len(response.choices[0].message.tool_calls)
-                # Add tool calls to messages
-                messages.append(response.choices[0].message)
-
-                # Execute tool calls
-                for tool_call in response.choices[0].message.tool_calls:
+            tool_calls = response.choices[0].message.tool_calls
+            if tool_calls:
+                self.metrics["tool_calls"] += len(tool_calls)
+                call_params: list[ChatCompletionMessageFunctionToolCallParam] = []
+                replies: list[ChatCompletionMessageParam] = []
+                for tool_call in tool_calls:
                     # Every tool call needs a reply, so unknown tools and tool
                     # failures are reported back to the model as errors.
                     try:
+                        if tool_call.type != "function":
+                            raise ValueError(f"Unsupported tool call type {tool_call.type}")
+                        call_params.append(
+                            {
+                                "id": tool_call.id,
+                                "type": "function",
+                                "function": {
+                                    "name": tool_call.function.name,
+                                    "arguments": tool_call.function.arguments,
+                                },
+                            }
+                        )
                         tool_args = json.loads(tool_call.function.arguments)
                         tool_result = await self._execute_tool(tool_call.function.name, tool_args)
                         content = json.dumps(tool_result)
                     except Exception as e:
                         logger.error(f"Tool execution failed: {str(e)}")
                         content = json.dumps({"error": str(e)})
-                    messages.append(
+                    replies.append(
                         {"role": "tool", "tool_call_id": tool_call.id, "content": content}
                     )
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": response.choices[0].message.content,
+                        "tool_calls": call_params,
+                    }
+                )
+                messages.extend(replies)
 
                 # Get final response after tool calls
                 response = await self.client.chat.completions.create(
@@ -609,11 +650,11 @@ class LLMProgram:
                     messages=messages,
                     temperature=self.config["model"]["temperature"],
                     max_tokens=self.config["model"]["max_tokens"],
-                    response_format={"type": self.config["model"]["response_format"]},
+                    response_format=self._response_format(),
                 )
 
             # Parse and validate response
-            result = json.loads(response.choices[0].message.content)
+            result: dict[str, Any] = json.loads(response.choices[0].message.content or "")
             self._validate_output(result)
 
             # Add usage information to the result
@@ -757,7 +798,7 @@ class LLMProgram:
         """Stream content, completed tool results or errors, and the final answer."""
         try:
             self._validate_input(kwargs)
-            messages: list[dict[str, Any]] = [
+            messages: list[ChatCompletionMessageParam] = [
                 {"role": "system", "content": self.config["system_prompt"]},
                 {"role": "user", "content": self._render_template(**kwargs)},
             ]
@@ -766,21 +807,18 @@ class LLMProgram:
                 "model": model["name"],
                 "temperature": model["temperature"],
                 "max_tokens": model["max_tokens"],
-                "stream": True,
             }
             if model.get("response_format"):
-                options["response_format"] = {"type": model["response_format"]}
+                options["response_format"] = self._response_format()
 
-            # The local callback isn't part of the serializable function schema.
-            tools = [
-                {"type": "function", "function": {k: v for k, v in tool.items() if k != "function"}}
-                for tool in self.tools
-            ]
+            first_options = dict(options)
+            if self.tools:
+                first_options["tools"] = self._tool_params()
             stream = await self.client.chat.completions.create(
-                messages=messages, tools=tools or None, **options
+                messages=messages, stream=True, **first_options
             )
-            pending: dict[int, dict[str, Any]] = {}
-            content = []
+            pending: dict[int, ChatCompletionMessageFunctionToolCallParam] = {}
+            content: list[str] = []
             finished = False
             async for chunk in stream:
                 if not chunk.choices:
@@ -793,7 +831,8 @@ class LLMProgram:
                     yield self._content_event(delta.content)
                 for part in delta.tool_calls or []:
                     call = pending.setdefault(
-                        part.index, {"type": "function", "function": {"name": "", "arguments": ""}}
+                        part.index,
+                        {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
                     )
                     if part.id:
                         call["id"] = part.id
@@ -807,7 +846,7 @@ class LLMProgram:
             if not finished or not pending:
                 return
             calls = [pending[index] for index in sorted(pending)]
-            if any(not call.get("id") or not call["function"]["name"] for call in calls):
+            if any(not call["id"] or not call["function"]["name"] for call in calls):
                 raise ValueError("Streamed tool call is missing an id or name")
             self.metrics["tool_calls"] += len(calls)
             messages = messages + [
@@ -826,7 +865,9 @@ class LLMProgram:
                     yield {"type": "tool_error", "tool_name": name, "error": str(exc)}
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": reply})
 
-            final = await self.client.chat.completions.create(messages=messages, **options)
+            final = await self.client.chat.completions.create(
+                messages=messages, stream=True, **options
+            )
             async for chunk in final:
                 if chunk.choices and chunk.choices[0].delta.content:
                     yield self._content_event(chunk.choices[0].delta.content)
@@ -853,7 +894,7 @@ class LLMProgram:
             self._local_cache_timestamps.clear()
             logger.info("Local cache cleared")
 
-    def __del__(self):
+    def __del__(self) -> None:
         """Cleanup resources on object destruction."""
         try:
             # Cleanup thread pool

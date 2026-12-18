@@ -3,7 +3,9 @@ import asyncio
 import json
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -23,7 +25,7 @@ from llmprogram.finetuning import (
 from llmprogram.LLMProgram import LLMProgram
 
 
-def generate_dataset(db_path, output_path):
+def generate_dataset(db_path: str, output_path: str) -> None:
     """Generates a dataset for LLM fine-tuning from a SQLite database."""
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
@@ -43,7 +45,7 @@ def generate_dataset(db_path, output_path):
             f.write(json.dumps(dataset_entry) + "\n")
 
 
-def load_inputs(input_path):
+def load_inputs(input_path: str) -> Any:
     """Load inputs from a JSON or YAML file."""
     try:
         if not Path(input_path).exists():
@@ -62,37 +64,42 @@ def load_inputs(input_path):
         raise RuntimeError(f"Error loading input file {input_path}: {str(e)}") from e
 
 
-async def run_program(program_path, inputs, output_path=None, stream=False):
+async def run_program(
+    program_path: str,
+    inputs: str | dict[str, Any] | list[dict[str, Any]],
+    output_path: str | None = None,
+    stream: bool = False,
+) -> None:
     """Run an LLM program with the given inputs."""
     try:
         # Validate program path exists
         if not Path(program_path).exists():
             raise FileNotFoundError(f"Program file not found: {program_path}")
         # Load inputs from file if provided
-        if isinstance(inputs, str):
-            inputs = load_inputs(inputs)
+        loaded: Any = load_inputs(inputs) if isinstance(inputs, str) else inputs
 
         # If inputs is a list, run in batch mode
-        if isinstance(inputs, list):
-            print(f"Running batch processing with {len(inputs)} inputs...")
+        if isinstance(loaded, list):
+            print(f"Running batch processing with {len(loaded)} inputs...")
             async with LLMProgram(program_path) as program:
-                results = await program.batch_process(inputs)
+                results: Any = await program.batch_process(loaded)
         else:
             # Run in single mode
             async with LLMProgram(program_path) as program:
                 if stream:
                     print("Streaming response:")
-                    results = []
-                    async for chunk in program.stream(**inputs):
+                    streamed: list[Any] = []
+                    async for chunk in program.stream(**loaded):
                         if chunk["type"] == "content":
                             print(json.dumps(chunk["data"], indent=2))
-                            results.append(chunk["data"])
+                            streamed.append(chunk["data"])
                         elif chunk["type"] == "tool_result":
                             print(f"Tool '{chunk['tool_name']}' result: {chunk['result']}")
                         elif chunk["type"] == "tool_error":
                             print(f"Tool '{chunk['tool_name']}' error: {chunk['error']}")
+                    results = streamed
                 else:
-                    results = await program(**inputs)
+                    results = await program(**loaded)
 
         # Output results
         if output_path:
@@ -109,15 +116,20 @@ async def run_program(program_path, inputs, output_path=None, stream=False):
 
 
 async def generate_yaml_program(
-    description, example_input=None, example_output=None, output_path=None, api_key=None
-):
+    description: str,
+    example_input: str | None = None,
+    example_output: str | None = None,
+    output_path: str | None = None,
+    api_key: str | None = None,
+) -> None:
     """Generate a YAML program file based on user input."""
     try:
         # Use the built-in yaml_generator program
         yaml_generator_path = Path(__file__).parent.parent / "examples" / "yaml_generator.yaml"
+        inline_config: dict[str, Any] | None = None
         if not yaml_generator_path.exists():
-            # If the yaml_generator.yaml doesn't exist, create it inline
-            yaml_generator_config = {
+            # Installed packages don't ship examples/, so fall back to an inline config.
+            inline_config = {
                 "name": "yaml_generator",
                 "description": "Generates LLM program YAML files based on user descriptions",
                 "version": "1.0.0",
@@ -189,8 +201,6 @@ Description: {{description}}
 
 Generate a complete, valid YAML configuration following the specified format.""",
             }
-        else:
-            yaml_generator_config = str(yaml_generator_path)
 
         # Prepare inputs for the YAML generator
         generator_inputs = {"description": description}
@@ -199,9 +209,18 @@ Generate a complete, valid YAML configuration following the specified format."""
         if example_output:
             generator_inputs["example_output"] = example_output
 
-        # Run the YAML generator
-        async with LLMProgram(yaml_generator_config, api_key=api_key) as generator:
-            result = await generator(**generator_inputs)
+        # LLMProgram loads programs from files, so write the inline config to a
+        # temporary file (its execution log is written next to it and discarded).
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            program_path = str(yaml_generator_path)
+            if inline_config is not None:
+                program_path = str(Path(tmp_dir) / "yaml_generator.yaml")
+                with open(program_path, "w") as f:
+                    yaml.safe_dump(inline_config, f, sort_keys=False)
+
+            # Run the YAML generator
+            async with LLMProgram(program_path, api_key=api_key) as generator:
+                result = await generator(**generator_inputs)
 
         # Extract the YAML content
         yaml_content = result["yaml_content"]
@@ -219,7 +238,9 @@ Generate a complete, valid YAML configuration following the specified format."""
         sys.exit(1)
 
 
-async def show_analytics(analytics_db_path, program_name=None, model_name=None):
+async def show_analytics(
+    analytics_db_path: str, program_name: str | None = None, model_name: str | None = None
+) -> None:
     """Show analytics data."""
     try:
         analytics_engine = await get_analytics_engine(analytics_db_path)
@@ -280,20 +301,20 @@ async def show_analytics(analytics_db_path, program_name=None, model_name=None):
 
 
 async def finetune_start(
-    db_path,
-    model,
-    output_dir,
-    system_prompt,
-    max_examples,
-    n_epochs,
-    batch_size,
-    learning_rate,
-    suffix,
-    wait,
-    provider,
-    method,
-    api_key,
-):
+    db_path: str,
+    model: str,
+    output_dir: str,
+    system_prompt: str | None,
+    max_examples: int | None,
+    n_epochs: int | None,
+    batch_size: int | None,
+    learning_rate: float | None,
+    suffix: str | None,
+    wait: bool,
+    provider: str,
+    method: str,
+    api_key: str,
+) -> None:
     """Start fine-tuning from program database."""
     try:
         print(f"🚀 Starting fine-tuning workflow for {db_path}")
@@ -305,7 +326,7 @@ async def finetune_start(
         FineTuningMethod(method)  # validates the method name
 
         # Prepare hyperparameters
-        hyperparameters = {}
+        hyperparameters: dict[str, Any] = {}
         if n_epochs:
             hyperparameters["n_epochs"] = n_epochs
         if batch_size:
@@ -369,7 +390,7 @@ async def finetune_start(
         sys.exit(1)
 
 
-async def finetune_status(job_id, provider, api_key):
+async def finetune_status(job_id: str, provider: str, api_key: str) -> None:
     """Check fine-tuning job status."""
     try:
         # Parse provider enum
@@ -419,7 +440,7 @@ async def finetune_status(job_id, provider, api_key):
         sys.exit(1)
 
 
-async def finetune_list(provider, api_key):
+async def finetune_list(provider: str, api_key: str) -> None:
     """List recent fine-tuning jobs."""
     try:
         # Parse provider enum
@@ -456,7 +477,7 @@ async def finetune_list(provider, api_key):
         sys.exit(1)
 
 
-async def finetune_cancel(job_id, provider, api_key):
+async def finetune_cancel(job_id: str, provider: str, api_key: str) -> None:
     """Cancel a fine-tuning job."""
     try:
         # Parse provider enum
@@ -482,7 +503,7 @@ async def finetune_cancel(job_id, provider, api_key):
         sys.exit(1)
 
 
-def validate_dataset(file_path):
+def validate_dataset(file_path: str) -> None:
     """Validate a JSONL dataset for fine-tuning."""
     try:
         print(f"🔍 Validating dataset: {file_path}")
@@ -526,7 +547,7 @@ def validate_dataset(file_path):
         sys.exit(1)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="LLM Program CLI")
     subparsers = parser.add_subparsers(dest="command")
 

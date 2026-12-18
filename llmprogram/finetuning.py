@@ -137,7 +137,12 @@ class DatasetValidator:
         self, config: DatasetConfig, provider: FineTuningProvider
     ) -> dict[str, Any]:
         """Validate dataset format and content for specific provider."""
-        validation_result = {"valid": False, "errors": [], "warnings": [], "stats": {}}
+        validation_result: dict[str, Any] = {
+            "valid": False,
+            "errors": [],
+            "warnings": [],
+            "stats": {},
+        }
 
         try:
             async with aiofiles.open(config.file_path) as f:
@@ -260,7 +265,7 @@ class DatasetValidator:
     @staticmethod
     def validate_jsonl_format(file_path: str) -> dict[str, Any]:
         """Legacy method for OpenAI JSONL validation."""
-        stats = {
+        stats: dict[str, Any] = {
             "total_lines": 0,
             "valid_lines": 0,
             "invalid_lines": 0,
@@ -407,7 +412,7 @@ class DatasetValidator:
 class BaseFineTuningProvider(ABC):
     """Abstract base class for fine-tuning providers."""
 
-    def __init__(self, api_key: str, **kwargs):
+    def __init__(self, api_key: str, **kwargs: Any) -> None:
         self.api_key = api_key
         self.config = kwargs
 
@@ -445,7 +450,7 @@ class OpenAIFineTuningProvider(BaseFineTuningProvider):
     - Vision fine-tuning for GPT-4o
     """
 
-    def __init__(self, api_key: str, **kwargs):
+    def __init__(self, api_key: str, **kwargs: Any) -> None:
         super().__init__(api_key, **kwargs)
         self.client = AsyncOpenAI(api_key=api_key)
 
@@ -458,7 +463,7 @@ class OpenAIFineTuningProvider(BaseFineTuningProvider):
         file_id = await self._upload_dataset(dataset_config.file_path)
 
         # Prepare job configuration
-        job_config = {
+        job_config: dict[str, Any] = {
             "training_file": file_id,
             "model": model_config.base_model,
             "hyperparameters": {
@@ -571,7 +576,7 @@ class TogetherAIFineTuningProvider(BaseFineTuningProvider):
     - Multiple model families (Llama 3.1, etc.)
     """
 
-    def __init__(self, api_key: str, **kwargs):
+    def __init__(self, api_key: str, **kwargs: Any) -> None:
         super().__init__(api_key, **kwargs)
         self.base_url = kwargs.get("base_url", "https://api.together.xyz/v1")
 
@@ -583,7 +588,7 @@ class TogetherAIFineTuningProvider(BaseFineTuningProvider):
         # Upload dataset
         file_id = await self._upload_dataset(dataset_config.file_path)
 
-        job_config = {
+        job_config: dict[str, Any] = {
             "training_file": file_id,
             "model": model_config.base_model,
             "hyperparameters": {
@@ -645,7 +650,8 @@ class TogetherAIFineTuningProvider(BaseFineTuningProvider):
                 ) as response:
                     result = await response.json()
                     if response.status == 200:
-                        return result["id"]
+                        file_id: str = result["id"]
+                        return file_id
                     else:
                         raise FineTuningError(f"Failed to upload to Together.ai: {result}")
 
@@ -710,13 +716,13 @@ class FineTuningManager:
     providers while handling provider-specific configurations and optimizations.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.providers: dict[FineTuningProvider, BaseFineTuningProvider] = {}
         self.validator = DatasetValidator()
 
     def register_provider(
         self, provider_type: FineTuningProvider, provider: BaseFineTuningProvider
-    ):
+    ) -> None:
         """Register a fine-tuning provider."""
         self.providers[provider_type] = provider
         logger.info(f"Registered fine-tuning provider: {provider_type.value}")
@@ -823,7 +829,7 @@ class FineTuningManager:
         system_prompt: str | None = None,
         max_examples: int | None = None,
         validation_split: float = 0.1,
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Prepare dataset from program logs for fine-tuning.
 
         Args:
@@ -1055,7 +1061,7 @@ async def create_openai_fine_tuning_job(
     learning_rate: float = 0.0001,
     epochs: int = 3,
     method: FineTuningMethod = FineTuningMethod.SFT,
-    **kwargs,
+    **kwargs: Any,
 ) -> FineTuningJob:
     """Convenience function for OpenAI fine-tuning following Model Optimization Guide."""
 
@@ -1084,7 +1090,7 @@ async def create_together_fine_tuning_job(
     epochs: int = 3,
     method: FineTuningMethod = FineTuningMethod.LORA,
     lora_rank: int = 8,
-    **kwargs,
+    **kwargs: Any,
 ) -> FineTuningJob:
     """Convenience function for Together.ai fine-tuning following their quickstart."""
 

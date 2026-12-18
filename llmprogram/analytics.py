@@ -12,8 +12,8 @@ try:
     import duckdb
 
     DUCKDB_AVAILABLE = True
-except ImportError:
-    duckdb = None
+except ImportError:  # pragma: no cover - duckdb is a declared dependency
+    duckdb = None  # type: ignore[assignment]
     DUCKDB_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
@@ -22,29 +22,31 @@ logger = logging.getLogger(__name__)
 class AnalyticsEngine:
     """Event-driven analytics engine using DuckDB."""
 
-    def __init__(self, db_path: str = "llmprogram_analytics.duckdb"):
+    def __init__(self, db_path: str = "llmprogram_analytics.duckdb") -> None:
         """Initialize the analytics engine.
 
         Args:
             db_path: Path to the DuckDB database file
         """
-        if not DUCKDB_AVAILABLE:
-            logger.warning("DuckDB not available. Analytics will not be recorded.")
-            self._available = False
-            return
-
         self.db_path = db_path
         self._initialized = False
-        self._queue = asyncio.Queue()
-        self._worker_task = None
+        self._queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._worker_task: asyncio.Task[None] | None = None
         self._shutdown_event = asyncio.Event()
-        self._available = True
+        self._available = DUCKDB_AVAILABLE
+        if not self._available:
+            logger.warning("DuckDB not available. Analytics will not be recorded.")
+            return
         self._ensure_initialized()
 
-    def _ensure_initialized(self):
-        """Ensure the database and tables are initialized."""
+    def _ensure_initialized(self) -> bool:
+        """Ensure the database and tables are initialized.
+
+        Returns:
+            Whether analytics are available.
+        """
         if not self._available or self._initialized:
-            return
+            return self._available
 
         try:
             # Create connection and initialize schema
@@ -99,6 +101,7 @@ class AnalyticsEngine:
         except Exception as e:
             logger.error(f"Failed to initialize analytics engine: {str(e)}")
             self._available = False
+        return self._available
 
     def _ensure_worker(self) -> None:
         """Start the background worker on the running event loop if needed.
@@ -110,7 +113,7 @@ class AnalyticsEngine:
             self._shutdown_event.clear()
             self._worker_task = asyncio.create_task(self._process_queue())
 
-    async def _process_queue(self):
+    async def _process_queue(self) -> None:
         """Process queued analytics events in the background."""
         if not self._available:
             return
@@ -131,7 +134,7 @@ class AnalyticsEngine:
                 logger.error(f"Error in analytics queue processing: {str(e)}")
                 continue
 
-    def _process_event(self, event: dict[str, Any]):
+    def _process_event(self, event: dict[str, Any]) -> None:
         """Process a single analytics event."""
         if not self._available:
             return
@@ -208,13 +211,9 @@ class AnalyticsEngine:
         cache_hit: bool = False,
         user_id: str = "unknown",
         metadata: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """Track an LLM call event."""
-        if not self._available:
-            return
-
-        self._ensure_initialized()
-        if not self._available:
+        if not self._ensure_initialized():
             return
         self._ensure_worker()
         event = {
@@ -241,13 +240,9 @@ class AnalyticsEngine:
         error_message: str | None = None,
         user_id: str = "unknown",
         input_params: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """Track a program usage event."""
-        if not self._available:
-            return
-
-        self._ensure_initialized()
-        if not self._available:
+        if not self._ensure_initialized():
             return
         self._ensure_worker()
         event = {
@@ -272,13 +267,9 @@ class AnalyticsEngine:
         total_tokens: int = 0,
         user_id: str = "unknown",
         cost_estimate: float = 0.0,
-    ):
+    ) -> None:
         """Track token usage event."""
-        if not self._available:
-            return
-
-        self._ensure_initialized()
-        if not self._available:
+        if not self._ensure_initialized():
             return
         self._ensure_worker()
         event = {
@@ -323,7 +314,7 @@ class AnalyticsEngine:
                 WHERE 1=1
             """
 
-            params = []
+            params: list[str] = []
             if program_name:
                 query += " AND program_name = ?"
                 params.append(program_name)
@@ -381,7 +372,7 @@ class AnalyticsEngine:
                 WHERE 1=1
             """
 
-            params = []
+            params: list[str] = []
             if program_name:
                 query += " AND program_name = ?"
                 params.append(program_name)
@@ -435,7 +426,7 @@ class AnalyticsEngine:
                 WHERE 1=1
             """
 
-            params = []
+            params: list[str] = []
             if program_name:
                 query += " AND program_name = ?"
                 params.append(program_name)
@@ -467,7 +458,7 @@ class AnalyticsEngine:
         finally:
             conn.close()
 
-    async def close(self):
+    async def close(self) -> None:
         """Close the analytics engine and wait for pending operations."""
         if not self._available or not self._worker_task:
             return
@@ -498,7 +489,7 @@ async def get_analytics_engine(db_path: str = "llmprogram_analytics.duckdb") -> 
     return _analytics_engine
 
 
-async def close_analytics_engine():
+async def close_analytics_engine() -> None:
     """Close the global analytics engine."""
     global _analytics_engine
     if _analytics_engine is not None:

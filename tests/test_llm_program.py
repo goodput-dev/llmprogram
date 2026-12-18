@@ -366,13 +366,19 @@ class TestToolCalls:
             content=None,
             tool_calls=[
                 SimpleNamespace(
-                    id="call-1", function=SimpleNamespace(name="lookup", arguments='{"key": "x"}')
+                    id="call-1",
+                    type="function",
+                    function=SimpleNamespace(name="lookup", arguments='{"key": "x"}'),
                 ),
                 SimpleNamespace(
-                    id="call-2", function=SimpleNamespace(name="failing", arguments="{}")
+                    id="call-2",
+                    type="function",
+                    function=SimpleNamespace(name="failing", arguments="{}"),
                 ),
                 SimpleNamespace(
-                    id="call-3", function=SimpleNamespace(name="unknown", arguments="{}")
+                    id="call-3",
+                    type="function",
+                    function=SimpleNamespace(name="unknown", arguments="{}"),
                 ),
             ],
         )
@@ -395,7 +401,24 @@ class TestToolCalls:
             {"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}},
             {"type": "function", "function": {"name": "failing"}},
         ]
-        tool_replies = [m for m in second_call.kwargs["messages"] if isinstance(m, dict)][2:]
+        sent = second_call.kwargs["messages"]
+        assert sent[2] == {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": f"call-{i}",
+                    "type": "function",
+                    "function": {"name": name, "arguments": args},
+                }
+                for i, name, args in [
+                    (1, "lookup", '{"key": "x"}'),
+                    (2, "failing", "{}"),
+                    (3, "unknown", "{}"),
+                ]
+            ],
+        }
+        tool_replies = sent[3:]
         assert tool_replies == [
             {"role": "tool", "tool_call_id": "call-1", "content": json.dumps({"value": 7})},
             {
