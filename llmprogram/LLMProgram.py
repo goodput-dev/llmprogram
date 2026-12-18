@@ -341,7 +341,8 @@ class LLMProgram:
     def _render_template(self, **kwargs: Any) -> str:
         """Render the template with the given variables."""
         template = Template(self.config["template"])
-        return template.render(**kwargs)
+        rendered: str = template.render(**kwargs)
+        return rendered
 
     def _validate_input(self, input_data: dict[str, Any]) -> None:
         """Validate input data against the input schema."""

@@ -1,5 +1,7 @@
 """Web service module for exposing LLM programs as FastAPI endpoints."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
 
@@ -149,12 +151,6 @@ def create_app(
     programs_directory: str, analytics_db_path: str = "llmprogram_analytics.duckdb"
 ) -> FastAPI:
     """Create a FastAPI app with endpoints for all programs in the directory."""
-    app = FastAPI(
-        title="LLM Program API",
-        description="API for running LLM programs defined in YAML files",
-        version="0.1.0",
-    )
-
     # Load programs
     try:
         programs = load_programs_from_directory(programs_directory)
@@ -162,18 +158,26 @@ def create_app(
         print(f"Error loading programs: {e}")
         programs = {}
 
-    # Store programs and analytics engine in app state
-    app.state.programs = programs
-    app.state.analytics_db_path = analytics_db_path
-
-    @app.on_event("shutdown")
-    async def shutdown_event() -> None:
-        """Cleanup resources on app shutdown."""
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        # Cleanup resources on app shutdown.
         for program in programs.values():
             try:
                 await program.__aexit__(None, None, None)
             except Exception:
                 pass
+
+    app = FastAPI(
+        title="LLM Program API",
+        description="API for running LLM programs defined in YAML files",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    # Store programs and analytics engine in app state
+    app.state.programs = programs
+    app.state.analytics_db_path = analytics_db_path
 
     @app.get("/")
     async def root() -> dict[str, Any]:

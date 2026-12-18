@@ -1,6 +1,5 @@
 """Pytest configuration and fixtures for llmprogram tests."""
 
-import asyncio
 import socket
 import tempfile
 from pathlib import Path
@@ -189,11 +188,3 @@ async def llm_program_with_mocks(sample_program_yaml, mock_openai_client, mock_r
 
     # Cleanup
     await program.__aexit__(None, None, None)
-
-
-@pytest.fixture
-def event_loop():
-    """Create an event loop for async tests."""
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
