@@ -96,13 +96,19 @@ class AnalyticsEngine:
 
             conn.close()
             self._initialized = True
-
-            # Start the background worker if not already started
-            if self._worker_task is None:
-                self._worker_task = asyncio.create_task(self._process_queue())
         except Exception as e:
             logger.error(f"Failed to initialize analytics engine: {str(e)}")
             self._available = False
+
+    def _ensure_worker(self) -> None:
+        """Start the background worker on the running event loop if needed.
+
+        The worker is started lazily from the async tracking methods, so an
+        engine can be constructed outside a running event loop.
+        """
+        if self._worker_task is None or self._worker_task.done():
+            self._shutdown_event.clear()
+            self._worker_task = asyncio.create_task(self._process_queue())
 
     async def _process_queue(self):
         """Process queued analytics events in the background."""
@@ -208,6 +214,9 @@ class AnalyticsEngine:
             return
 
         self._ensure_initialized()
+        if not self._available:
+            return
+        self._ensure_worker()
         event = {
             "type": "llm_call",
             "id": f"llm_{int(time.time() * 1000000)}",
@@ -238,6 +247,9 @@ class AnalyticsEngine:
             return
 
         self._ensure_initialized()
+        if not self._available:
+            return
+        self._ensure_worker()
         event = {
             "type": "program_usage",
             "id": f"prog_{int(time.time() * 1000000)}",
@@ -266,6 +278,9 @@ class AnalyticsEngine:
             return
 
         self._ensure_initialized()
+        if not self._available:
+            return
+        self._ensure_worker()
         event = {
             "type": "token_usage",
             "id": f"tok_{int(time.time() * 1000000)}",
@@ -457,11 +472,12 @@ class AnalyticsEngine:
         if not self._available or not self._worker_task:
             return
 
-        # Signal shutdown
-        self._shutdown_event.set()
-        # Wait for queue to be empty
-        if not self._queue.empty():
+        # Let the worker drain the queue before signalling shutdown; setting
+        # the event first lets the worker exit with events still queued, and
+        # join() would then wait forever.
+        if not self._worker_task.done():
             await self._queue.join()
+        self._shutdown_event.set()
         # Cancel the worker task
         self._worker_task.cancel()
         try:

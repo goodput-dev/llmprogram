@@ -1,5 +1,6 @@
 """Exercise streaming with mocked completions and local tool callbacks."""
 
+import importlib
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -9,6 +10,9 @@ from unittest.mock import AsyncMock, call, patch
 import pytest
 
 from llmprogram.LLMProgram import LLMProgram, LLMProgramError
+
+# The package re-exports the class under the module name, so patch via the module.
+llmprogram_module = importlib.import_module("llmprogram.LLMProgram")
 
 
 async def chunks(*items: SimpleNamespace) -> AsyncIterator[SimpleNamespace]:
@@ -32,7 +36,7 @@ def part(index: int, args: str, identifier: str | None = None) -> SimpleNamespac
 async def program(
     sample_program_yaml: Path, mock_openai_client: AsyncMock
 ) -> AsyncIterator[LLMProgram]:
-    with patch("llmprogram.LLMProgram.AsyncOpenAI", return_value=mock_openai_client):
+    with patch.object(llmprogram_module, "AsyncOpenAI", return_value=mock_openai_client):
         async with LLMProgram(str(sample_program_yaml), enable_cache=False) as instance:
             yield instance
 

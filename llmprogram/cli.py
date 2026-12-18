@@ -54,6 +54,8 @@ def load_inputs(input_path):
                 return yaml.safe_load(f)
             else:
                 return json.load(f)
+    except FileNotFoundError:
+        raise
     except (json.JSONDecodeError, yaml.YAMLError) as e:
         raise ValueError(f"Invalid file format in {input_path}: {str(e)}") from e
     except Exception as e:

@@ -1,6 +1,7 @@
 """Pytest configuration and fixtures for llmprogram tests."""
 
 import asyncio
+import socket
 import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -10,8 +11,50 @@ from openai.types.chat import ChatCompletion, ChatCompletionMessage
 from openai.types.chat.chat_completion import Choice
 from openai.types.completion_usage import CompletionUsage
 
+from llmprogram import analytics
 from llmprogram.analytics import AnalyticsEngine
 from llmprogram.LLMProgram import LLMProgram
+
+_real_connect = socket.socket.connect
+_real_connect_ex = socket.socket.connect_ex
+
+
+def _is_network_socket(sock: socket.socket) -> bool:
+    return sock.family in (socket.AF_INET, socket.AF_INET6)
+
+
+def _guarded_connect(self: socket.socket, address: object) -> None:
+    if _is_network_socket(self):
+        raise OSError(f"Network access is disabled in tests (tried {address!r})")
+    _real_connect(self, address)
+
+
+def _guarded_connect_ex(self: socket.socket, address: object) -> int:
+    if _is_network_socket(self):
+        raise OSError(f"Network access is disabled in tests (tried {address!r})")
+    return _real_connect_ex(self, address)
+
+
+@pytest.fixture(autouse=True)
+async def hermetic_environment(monkeypatch, tmp_path):
+    """Keep every test offline and away from the real working directory.
+
+    - A dummy OpenAI key, so clients can be constructed; any real request fails
+      because outbound TCP connections are refused.
+    - The working directory is a temporary directory, so default database files
+      (analytics DuckDB, SQLite logs) never land in the repository.
+    - The global analytics engine starts empty and is closed afterwards.
+    """
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(socket.socket, "connect", _guarded_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", _guarded_connect_ex)
+    monkeypatch.setattr(analytics, "_analytics_engine", None)
+    yield
+    engine = analytics._analytics_engine
+    if isinstance(engine, AnalyticsEngine):
+        await engine.close()
+    analytics._analytics_engine = None
 
 
 @pytest.fixture

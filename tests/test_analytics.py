@@ -1,26 +1,35 @@
 """Tests for analytics functionality."""
 
 import asyncio
-import tempfile
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from llmprogram.analytics import AnalyticsEngine, close_analytics_engine, get_analytics_engine
 
 
+def assert_inserted(engine, table, program_name):
+    """Check the mocked DuckDB connection received an INSERT for the table."""
+    inserts = [
+        call.args
+        for call in engine._mock_conn.execute.call_args_list
+        if f"INSERT INTO {table}" in call.args[0]
+    ]
+    assert len(inserts) == 1
+    assert program_name in inserts[0][1]
+
+
+@pytest.fixture
+def temp_db_path(tmp_path):
+    """Path for a DuckDB database that does not exist yet."""
+    return str(tmp_path / "analytics.duckdb")
+
+
 class TestAnalyticsEngine:
     """Test AnalyticsEngine functionality."""
 
     @pytest.fixture
-    def temp_db_path(self):
-        """Create temporary database path."""
-        with tempfile.NamedTemporaryFile(suffix=".duckdb", delete=False) as tmp:
-            yield tmp.name
-        # Cleanup is handled by the OS
-
-    @pytest.fixture
-    def analytics_engine_with_mock(self, temp_db_path):
+    async def analytics_engine_with_mock(self, temp_db_path):
         """Create analytics engine with mocked DuckDB."""
         with patch("llmprogram.analytics.DUCKDB_AVAILABLE", True):
             with patch("llmprogram.analytics.duckdb") as mock_duckdb:
@@ -31,15 +40,7 @@ class TestAnalyticsEngine:
                 engine._mock_conn = mock_conn  # Store for assertions
                 yield engine
 
-                # Cleanup
-                if engine._worker_task and not engine._worker_task.done():
-                    engine._shutdown_event.set()
-                    try:
-                        asyncio.get_event_loop().run_until_complete(
-                            asyncio.wait_for(engine._worker_task, timeout=1.0)
-                        )
-                    except (asyncio.TimeoutError, asyncio.CancelledError):
-                        pass
+                await engine.close()
 
     def test_init_duckdb_not_available(self, temp_db_path):
         """Test initialization when DuckDB is not available."""
@@ -79,8 +80,9 @@ class TestAnalyticsEngine:
         # Wait for queue processing
         await asyncio.sleep(0.1)
 
-        # Verify event was queued
-        assert not engine._queue.empty() or engine._queue.qsize() == 0
+        # The worker drained the queue and wrote the row.
+        assert engine._queue.empty()
+        assert_inserted(engine, "llm_calls", "test_program")
 
     @pytest.mark.asyncio
     async def test_track_program_usage(self, analytics_engine_with_mock):
@@ -98,8 +100,8 @@ class TestAnalyticsEngine:
         # Wait for queue processing
         await asyncio.sleep(0.1)
 
-        # Event should be processed
-        assert engine._queue.empty() or engine._queue.qsize() == 0
+        assert engine._queue.empty()
+        assert_inserted(engine, "program_usage", "test_program")
 
     @pytest.mark.asyncio
     async def test_track_token_usage(self, analytics_engine_with_mock):
@@ -119,8 +121,8 @@ class TestAnalyticsEngine:
         # Wait for queue processing
         await asyncio.sleep(0.1)
 
-        # Event should be processed
-        assert engine._queue.empty() or engine._queue.qsize() == 0
+        assert engine._queue.empty()
+        assert_inserted(engine, "token_usage", "test_program")
 
     def test_process_event_llm_call(self, analytics_engine_with_mock):
         """Test processing LLM call events."""
@@ -334,7 +336,7 @@ class TestGlobalAnalyticsEngine:
         """Test closing global analytics engine."""
         with patch("llmprogram.analytics.AnalyticsEngine") as mock_engine_class:
             mock_instance = MagicMock()
-            mock_instance.close = MagicMock()
+            mock_instance.close = AsyncMock()
             mock_engine_class.return_value = mock_instance
 
             # Get engine first
@@ -351,7 +353,7 @@ class TestGlobalAnalyticsEngine:
         """Test getting analytics engine after closing."""
         with patch("llmprogram.analytics.AnalyticsEngine") as mock_engine_class:
             mock_instance = MagicMock()
-            mock_instance.close = MagicMock()
+            mock_instance.close = AsyncMock()
             mock_engine_class.return_value = mock_instance
 
             # Get, close, then get again

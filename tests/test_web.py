@@ -76,15 +76,19 @@ class TestWebAPI:
 
     @pytest.fixture
     def mock_programs(self):
-        """Mock programs for testing."""
-        program1 = MagicMock()
+        """Mock programs for testing.
+
+        AsyncMock makes ``await program(**inputs)`` work; assigning ``__call__``
+        on a mock instance has no effect because Python looks it up on the type.
+        """
+        program1 = AsyncMock()
         program1.config = {
             "name": "test_program",
             "description": "A test program",
             "version": "1.0.0",
         }
 
-        program2 = MagicMock()
+        program2 = AsyncMock()
         program2.config = {
             "name": "another_program",
             "description": "Another test program",
@@ -148,7 +152,7 @@ class TestWebAPI:
         """Test successful program execution."""
         # Mock program execution
         mock_program = mock_programs["test_program"]
-        mock_program.__call__ = AsyncMock(return_value={"result": "success", "log_id": "test123"})
+        mock_program.return_value = {"result": "success", "log_id": "test123"}
 
         response = client.post(
             "/programs/test_program/run", json={"inputs": {"text": "Hello, world!"}}
@@ -158,6 +162,7 @@ class TestWebAPI:
         data = response.json()
         assert "result" in data
         assert data["result"]["result"] == "success"
+        mock_program.assert_awaited_once_with(text="Hello, world!")
 
     def test_run_program_not_found(self, client):
         """Test running nonexistent program."""
@@ -169,7 +174,7 @@ class TestWebAPI:
         """Test program execution error."""
         # Mock program execution failure
         mock_program = mock_programs["test_program"]
-        mock_program.__call__ = AsyncMock(side_effect=Exception("Execution failed"))
+        mock_program.side_effect = Exception("Execution failed")
 
         response = client.post("/programs/test_program/run", json={"inputs": {"text": "Hello"}})
 
@@ -179,11 +184,12 @@ class TestWebAPI:
     def test_run_program_no_inputs(self, client, mock_programs):
         """Test running program with no inputs."""
         mock_program = mock_programs["test_program"]
-        mock_program.__call__ = AsyncMock(return_value={"result": "success"})
+        mock_program.return_value = {"result": "success"}
 
         response = client.post("/programs/test_program/run", json={"inputs": {}})
 
         assert response.status_code == 200
+        mock_program.assert_awaited_once_with()
 
 
 class TestAnalyticsEndpoints:

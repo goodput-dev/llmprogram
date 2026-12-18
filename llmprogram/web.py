@@ -111,7 +111,8 @@ def create_pydantic_model_from_schema(schema: dict[str, Any], model_name: str) -
         if not is_required:
             field_type = Optional[field_type]  # noqa: UP045 - runtime type, not an annotation
 
-        fields[prop_name] = (field_type, ...)
+        # Optional fields default to None; required ones have no default.
+        fields[prop_name] = (field_type, ... if is_required else None)
 
     return create_model(model_name, **fields)
 

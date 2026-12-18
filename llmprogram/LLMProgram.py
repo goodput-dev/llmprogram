@@ -134,11 +134,11 @@ class SQLiteLogger:
     async def close(self):
         """Close the logger and wait for pending operations."""
         if self._worker_task:
-            # Signal shutdown
-            self._shutdown_event.set()
-            # Wait for queue to be empty
-            if not self._queue.empty():
+            # Let the worker drain the queue before signalling shutdown, so
+            # queued entries are written and join() cannot wait forever.
+            if not self._worker_task.done():
                 await self._queue.join()
+            self._shutdown_event.set()
             # Cancel the worker task
             self._worker_task.cancel()
             try:
@@ -563,7 +563,14 @@ class LLMProgram:
             # Add tools if available
             tools_config = None
             if self.tools:
-                tools_config = [{"type": "function", "function": tool} for tool in self.tools]
+                # The local callback isn't part of the serializable function schema.
+                tools_config = [
+                    {
+                        "type": "function",
+                        "function": {k: v for k, v in tool.items() if k != "function"},
+                    }
+                    for tool in self.tools
+                ]
 
             # Make the API call
             response = await self.client.chat.completions.create(
@@ -583,33 +590,18 @@ class LLMProgram:
 
                 # Execute tool calls
                 for tool_call in response.choices[0].message.tool_calls:
-                    # Find the tool function
-                    tool = next(
-                        (t for t in self.tools if t["name"] == tool_call.function.name), None
+                    # Every tool call needs a reply, so unknown tools and tool
+                    # failures are reported back to the model as errors.
+                    try:
+                        tool_args = json.loads(tool_call.function.arguments)
+                        tool_result = await self._execute_tool(tool_call.function.name, tool_args)
+                        content = json.dumps(tool_result)
+                    except Exception as e:
+                        logger.error(f"Tool execution failed: {str(e)}")
+                        content = json.dumps({"error": str(e)})
+                    messages.append(
+                        {"role": "tool", "tool_call_id": tool_call.id, "content": content}
                     )
-                    if tool:
-                        try:
-                            # Execute the tool function
-                            tool_args = json.loads(tool_call.function.arguments)
-                            tool_result = await self._execute_tool(tool["name"], tool_args)
-
-                            # Add tool response to messages
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": tool_call.id,
-                                    "content": json.dumps(tool_result),
-                                }
-                            )
-                        except Exception as e:
-                            logger.error(f"Tool execution failed: {str(e)}")
-                            messages.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": tool_call.id,
-                                    "content": json.dumps({"error": str(e)}),
-                                }
-                            )
 
                 # Get final response after tool calls
                 response = await self.client.chat.completions.create(
@@ -725,6 +717,10 @@ class LLMProgram:
                     f"Failed to track analytics for failed execution: {str(analytics_error)}"
                 )
 
+            # Keep our own error types (e.g. LLMValidationError) so callers can
+            # tell validation failures apart from other errors.
+            if isinstance(e, LLMProgramError):
+                raise
             raise LLMProgramError(f"LLM program execution failed: {str(e)}") from e
 
     async def _execute_tool(self, tool_name: str, args: dict[str, Any]) -> Any:
