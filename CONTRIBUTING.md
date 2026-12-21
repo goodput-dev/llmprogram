@@ -420,11 +420,12 @@ We follow [Semantic Versioning](https://semver.org/):
 ### Release Checklist
 
 1. Update version in `pyproject.toml`
-2. Update CHANGELOG.md
+2. Update CHANGELOG.md: move the `## [Unreleased]` entries into a new `## [X.Y.Z] - YYYY-MM-DD` section
 3. Run full test suite
 4. Create release PR
-5. Tag release after merge
-6. GitHub Actions handles PyPI publishing
+5. After merge, tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`
+6. The release workflow creates a **draft** GitHub Release with that changelog section as its notes (it fails if the section is missing)
+7. Review the draft and click **Publish release**; publishing starts the PyPI workflow
 
 ## 🤝 Community Guidelines
 

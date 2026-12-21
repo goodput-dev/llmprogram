@@ -1,5 +1,10 @@
 # LLM Program
 
+[![CI](https://github.com/goodput-dev/llmprogram/actions/workflows/ci.yml/badge.svg)](https://github.com/goodput-dev/llmprogram/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/llmprogram)](https://pypi.org/project/llmprogram/)
+[![Release](https://img.shields.io/github/v/release/goodput-dev/llmprogram?sort=semver)](https://github.com/goodput-dev/llmprogram/releases)
+[![License](https://img.shields.io/github/license/goodput-dev/llmprogram)](LICENSE)
+
 `llmprogram` is a Python package that provides a structured and powerful way to create and run programs that use Large Language Models (LLMs). It uses a YAML-based configuration to define the behavior of your LLM programs, making them easy to create, manage, and share.
 
 ## How is `llmprogram` different?
