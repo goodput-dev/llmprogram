@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `llmprogram-web` command honours `--directory`, `--host`, `--port` and `--analytics-db` (#32).
+
 - `response_format`, `temperature` and `max_tokens` are optional, and missing required fields are reported by name (#42).
 - Invalid `--input-json` or stdin JSON gives an error message instead of a traceback (#43).
 - Streamed tool calls are buffered, and the answer is streamed after the tool results (#9).
