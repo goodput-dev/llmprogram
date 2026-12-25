@@ -29,8 +29,7 @@ from redis.asyncio import Redis
 
 from llmprogram.analytics import get_analytics_engine
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
+# Library code only creates its logger; the CLI and web entry points configure logging.
 logger = logging.getLogger(__name__)
 
 
