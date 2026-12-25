@@ -6,6 +6,9 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from openai.types.chat import ChatCompletion, ChatCompletionMessage
+from openai.types.chat.chat_completion import Choice
+from openai.types.completion_usage import CompletionUsage
 
 from llmprogram import LLMProgram
 from llmprogram.LLMProgram import LLMProgramError, LLMValidationError, RedisCacheManager
@@ -558,3 +561,51 @@ class TestBatchFailure:
         # The answer of the other call was received and cached.
         assert program.get_metrics()["total_calls"] == 1
         assert len(program._local_cache) == 1
+
+
+class TestBatchConcurrency:
+    """``max_workers`` limits the calls in flight in ``batch_process``."""
+
+    async def test_batch_process_respects_max_workers(self, sample_program_yaml):
+        program = LLMProgram(str(sample_program_yaml), enable_cache=False, max_workers=2)
+        in_flight = 0
+        peak = 0
+
+        async def create(**kwargs):
+            nonlocal in_flight, peak
+            in_flight += 1
+            peak = max(peak, in_flight)
+            number = int(kwargs["messages"][1]["content"].split()[-1])
+            # Later inputs answer sooner, so the order is not the order of completion.
+            await asyncio.sleep(0.01 * (6 - number))
+            in_flight -= 1
+            return ChatCompletion(
+                id="test_id",
+                choices=[
+                    Choice(
+                        finish_reason="stop",
+                        index=0,
+                        message=ChatCompletionMessage(
+                            content=json.dumps({"result": f"answer {number}"}), role="assistant"
+                        ),
+                    )
+                ],
+                created=1234567890,
+                model="gpt-3.5-turbo",
+                object="chat.completion",
+                usage=CompletionUsage(completion_tokens=1, prompt_tokens=1, total_tokens=2),
+            )
+
+        program.client = AsyncMock()
+        program.client.chat.completions.create.side_effect = create
+
+        async with program:
+            results = await program.batch_process([{"text": str(i)} for i in range(6)])
+
+        assert peak == 2
+        assert [r["result"] for r in results] == [f"answer {i}" for i in range(6)]
+
+    def test_max_workers_must_be_positive(self, sample_program_yaml):
+        """No call could ever start with fewer than one."""
+        with pytest.raises(ValueError, match="max_workers"):
+            LLMProgram(str(sample_program_yaml), enable_cache=False, max_workers=0)

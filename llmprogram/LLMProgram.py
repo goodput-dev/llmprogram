@@ -7,7 +7,6 @@ import os
 import time
 import uuid
 from collections.abc import AsyncGenerator
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import TracebackType
 from typing import Any, cast
@@ -301,11 +300,13 @@ class LLMProgram:
             enable_cache: Whether to enable response caching
             redis_url: Redis connection URL for caching
             cache_ttl: Cache time-to-live in seconds
-            max_workers: Maximum number of worker threads
+            max_workers: Maximum concurrent requests in batch_process
             tools: Optional list of tools/functions available to the LLM
             api_key: OpenAI API key. Defaults to OPENAI_API_KEY env var.
             base_url: OpenAI base URL. Useful for custom endpoints like Ollama.
         """
+        if max_workers < 1:
+            raise ValueError("max_workers must be at least 1")
         self.program_path = program_path
         self.config = self._load_config()
         self.client = AsyncOpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"), base_url=base_url)
@@ -322,7 +323,6 @@ class LLMProgram:
         self._local_cache: dict[str, dict[str, Any]] = {}
         self._local_cache_ttl = 300  # 5 minutes
         self._local_cache_timestamps: dict[str, float] = {}
-        self._thread_pool = ThreadPoolExecutor(max_workers=max_workers)
         # Initialize SQLite logger with optional custom db path from config
         db_path = self.config.get("database", {}).get("path")
         self.logger = SQLiteLogger(program_path, db_path)
@@ -345,8 +345,6 @@ class LLMProgram:
             await self.cache_manager.close()
         # Close the OpenAI client's session
         await self.client.close()
-        # Shutdown thread pool
-        self._thread_pool.shutdown(wait=True)
         # Close SQLite logger
         await self.logger.close()
 
@@ -567,13 +565,16 @@ class LLMProgram:
             self._local_cache_timestamps[cache_key] = time.time()
 
     async def batch_process(self, inputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Process multiple inputs in parallel.
+        """Process multiple inputs in parallel, at most ``max_workers`` at a time.
 
-        If one input fails, its error is raised after the other calls have finished.
+        Results are in the order of the inputs. If one input fails, its error is
+        raised after the other calls have finished.
         """
+        semaphore = asyncio.Semaphore(self.max_workers)
 
         async def process_single(input_data: dict[str, Any]) -> dict[str, Any]:
-            return await self.__call__(**input_data)
+            async with semaphore:
+                return await self.__call__(**input_data)
 
         # Clean local cache before processing
         await self._clean_local_cache()
@@ -936,10 +937,6 @@ class LLMProgram:
     def __del__(self) -> None:
         """Cleanup resources on object destruction."""
         try:
-            # Cleanup thread pool
-            if hasattr(self, "_thread_pool"):
-                self._thread_pool.shutdown(wait=False)
-
             # Clear local cache
             if hasattr(self, "_local_cache"):
                 self._local_cache.clear()
