@@ -379,10 +379,14 @@ class TestCacheClearance:
 class TestToolCalls:
     """Non-streaming tool calls run the local callback and ask the model again."""
 
-    async def test_tool_call_round_trip(self, llm_program_with_mocks, sample_inputs):
+    @pytest.mark.parametrize("omit_options", [False, True])
+    async def test_tool_call_round_trip(self, llm_program_with_mocks, sample_inputs, omit_options):
         from types import SimpleNamespace
 
         program = llm_program_with_mocks
+        if omit_options:
+            for field in ("temperature", "max_tokens", "response_format"):
+                del program.config["model"][field]
         lookup = AsyncMock(return_value={"value": 7})
         failing = AsyncMock(side_effect=RuntimeError("tool broke"))
         program.tools = [
@@ -423,6 +427,9 @@ class TestToolCalls:
         lookup.assert_awaited_once_with(key="x")
         assert program.metrics["tool_calls"] == 3
         first_call, second_call = create.await_args_list
+        for call in (first_call, second_call):
+            for field in ("temperature", "max_tokens", "response_format"):
+                assert (field in call.kwargs) is not omit_options
         # The callable must not be sent to the API.
         assert first_call.kwargs["tools"] == [
             {"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}},

@@ -352,7 +352,16 @@ class LLMProgram:
     def _load_config(self) -> dict[str, Any]:
         """Load the program configuration from YAML."""
         with open(self.program_path) as f:
-            config: dict[str, Any] = yaml.safe_load(f)
+            config = yaml.safe_load(f)
+        if not isinstance(config, dict):
+            raise LLMProgramError(f"{self.program_path}: configuration must be a mapping")
+        for field in ("model", "system_prompt", "template", "input_schema", "output_schema"):
+            if field not in config or config[field] is None:
+                raise LLMProgramError(f'{self.program_path}: missing required field "{field}"')
+        if not isinstance(config["model"], dict):
+            raise LLMProgramError(f'{self.program_path}: field "model" must be a mapping')
+        if not config["model"].get("name"):
+            raise LLMProgramError(f'{self.program_path}: missing required field "model.name"')
         return config
 
     def _render_template(self, **kwargs: Any) -> str:
@@ -593,6 +602,17 @@ class LLMProgram:
     def _response_format(self) -> ResponseFormat:
         return cast(ResponseFormat, {"type": self.config["model"]["response_format"]})
 
+    def _model_options(self) -> dict[str, Any]:
+        """Send configured model options without overriding provider defaults."""
+        model = self.config["model"]
+        options = {"model": model["name"]}
+        for field in ("temperature", "max_tokens"):
+            if field in model:
+                options[field] = model[field]
+        if model.get("response_format"):
+            options["response_format"] = self._response_format()
+        return options
+
     async def __call__(self, **kwargs: Any) -> dict[str, Any]:
         """Execute the LLM program with the given inputs."""
         try:
@@ -627,19 +647,13 @@ class LLMProgram:
                 {"role": "system", "content": self.config["system_prompt"]},
                 {"role": "user", "content": user_prompt},
             ]
-            options: dict[str, Any] = {}
+            options = self._model_options()
+            first_options = dict(options)
             if self.tools:
-                options["tools"] = self._tool_params()
+                first_options["tools"] = self._tool_params()
 
             # Make the API call
-            response = await self.client.chat.completions.create(
-                model=self.config["model"]["name"],
-                messages=messages,
-                temperature=self.config["model"]["temperature"],
-                max_tokens=self.config["model"]["max_tokens"],
-                response_format=self._response_format(),
-                **options,
-            )
+            response = await self.client.chat.completions.create(messages=messages, **first_options)
 
             # Handle tool calls if present
             tool_calls = response.choices[0].message.tool_calls
@@ -682,13 +696,7 @@ class LLMProgram:
                 messages.extend(replies)
 
                 # Get final response after tool calls
-                response = await self.client.chat.completions.create(
-                    model=self.config["model"]["name"],
-                    messages=messages,
-                    temperature=self.config["model"]["temperature"],
-                    max_tokens=self.config["model"]["max_tokens"],
-                    response_format=self._response_format(),
-                )
+                response = await self.client.chat.completions.create(messages=messages, **options)
 
             # Parse and validate response
             result: dict[str, Any] = json.loads(response.choices[0].message.content or "")
@@ -839,14 +847,7 @@ class LLMProgram:
                 {"role": "system", "content": self.config["system_prompt"]},
                 {"role": "user", "content": self._render_template(**kwargs)},
             ]
-            model = self.config["model"]
-            options: dict[str, Any] = {
-                "model": model["name"],
-                "temperature": model["temperature"],
-                "max_tokens": model["max_tokens"],
-            }
-            if model.get("response_format"):
-                options["response_format"] = self._response_format()
+            options = self._model_options()
 
             first_options = dict(options)
             if self.tools:

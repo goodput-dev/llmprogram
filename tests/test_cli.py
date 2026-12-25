@@ -494,7 +494,8 @@ class TestMainCLI:
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
         with patch("llmprogram.cli.run_program", new_callable=AsyncMock) as run:
             main()
-        run.assert_awaited_once_with("p.yaml", payload, None, False)
+        run.assert_awaited_once()
+        assert run.await_args.args == ("p.yaml", payload, None, False)
 
     def test_main_generate_yaml_command(self):
         """Test main CLI generate-yaml command."""
