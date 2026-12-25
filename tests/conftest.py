@@ -2,6 +2,7 @@
 
 import socket
 import tempfile
+import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -16,6 +17,8 @@ from llmprogram.LLMProgram import LLMProgram
 
 _real_connect = socket.socket.connect
 _real_connect_ex = socket.socket.connect_ex
+_real_socketpair = socket.socketpair
+_making_socketpair = threading.local()
 
 
 def _is_network_socket(sock: socket.socket) -> bool:
@@ -23,7 +26,7 @@ def _is_network_socket(sock: socket.socket) -> bool:
 
 
 def _guarded_connect(self: socket.socket, address: object) -> None:
-    if _is_network_socket(self):
+    if _is_network_socket(self) and not getattr(_making_socketpair, "active", False):
         raise OSError(f"Network access is disabled in tests (tried {address!r})")
     _real_connect(self, address)
 
@@ -32,6 +35,19 @@ def _guarded_connect_ex(self: socket.socket, address: object) -> int:
     if _is_network_socket(self):
         raise OSError(f"Network access is disabled in tests (tried {address!r})")
     return _real_connect_ex(self, address)
+
+
+def _allowed_socketpair(*args, **kwargs):
+    """Make a socket pair although connections are blocked.
+
+    On Windows a socket pair is two connected TCP sockets on localhost, and
+    asyncio needs one for every event loop.
+    """
+    _making_socketpair.active = True
+    try:
+        return _real_socketpair(*args, **kwargs)
+    finally:
+        _making_socketpair.active = False
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +64,7 @@ async def hermetic_environment(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(socket.socket, "connect", _guarded_connect)
     monkeypatch.setattr(socket.socket, "connect_ex", _guarded_connect_ex)
+    monkeypatch.setattr(socket, "socketpair", _allowed_socketpair)
     monkeypatch.setattr(analytics, "_analytics_engine", None)
     yield
     engine = analytics._analytics_engine

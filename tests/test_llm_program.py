@@ -1,5 +1,6 @@
 """Unit tests for LLMProgram core functionality."""
 
+import asyncio
 import importlib
 import json
 import subprocess
@@ -9,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from llmprogram import LLMProgram
-from llmprogram.LLMProgram import LLMProgramError, LLMValidationError
+from llmprogram.LLMProgram import LLMProgramError, LLMValidationError, RedisCacheManager
 
 # The package re-exports the class under the module name, so patch via the module.
 llmprogram_module = importlib.import_module("llmprogram.LLMProgram")
@@ -473,3 +474,97 @@ def test_import_does_not_configure_root_logger():
         check=True,
     )
     assert result.stdout.strip() == "0"
+
+
+class TestRedisUnavailable:
+    """Without a reachable Redis, the connection is not tried on every call."""
+
+    @pytest.fixture
+    def unreachable_redis(self):
+        redis = AsyncMock()
+        redis.ping.side_effect = ConnectionError("connection refused")
+        with patch.object(llmprogram_module.Redis, "from_url", return_value=redis):
+            yield redis
+
+    async def test_failed_connection_is_tried_and_warned_once(self, unreachable_redis, caplog):
+        cache = RedisCacheManager()
+
+        for _ in range(3):
+            assert await cache.get("key") is None
+            await cache.set("key", {"result": "x"})
+
+        assert unreachable_redis.ping.await_count == 1
+        warnings = [r for r in caplog.records if "Failed to connect to Redis" in r.message]
+        assert len(warnings) == 1
+
+    async def test_concurrent_calls_share_one_attempt(self, unreachable_redis):
+        async def refuse():
+            await asyncio.sleep(0)
+            raise ConnectionError("connection refused")
+
+        unreachable_redis.ping.side_effect = refuse
+        cache = RedisCacheManager()
+
+        await asyncio.gather(*(cache.get("key") for _ in range(5)))
+
+        assert unreachable_redis.ping.await_count == 1
+
+    async def test_connection_is_tried_again_after_the_interval(self, unreachable_redis):
+        cache = RedisCacheManager()
+        with patch.object(llmprogram_module.time, "monotonic", return_value=1000.0) as clock:
+            await cache.get("key")
+            clock.return_value += cache.retry_interval - 1
+            await cache.get("key")
+            assert unreachable_redis.ping.await_count == 1
+
+            clock.return_value += 1
+            unreachable_redis.ping.side_effect = None
+            unreachable_redis.get.return_value = '{"result": "cached"}'
+            assert await cache.get("key") == {"result": "cached"}
+
+
+class TestMissingUsage:
+    """Some OpenAI-compatible servers return ``usage: null``."""
+
+    async def test_call_without_usage_returns_the_result(
+        self, llm_program_with_mocks, mock_openai_response, mock_analytics_engine, sample_inputs
+    ):
+        program = llm_program_with_mocks
+        mock_openai_response.usage = None
+
+        with patch.object(
+            llmprogram_module, "get_analytics_engine", AsyncMock(return_value=mock_analytics_engine)
+        ):
+            result = await program(**sample_inputs)
+
+        assert result["result"] == "processed text"
+        assert program.get_metrics()["total_calls"] == 1
+        assert program.get_metrics()["total_tokens"] == 0
+        mock_analytics_engine.track_program_usage.assert_awaited_once()
+        assert mock_analytics_engine.track_program_usage.await_args.kwargs["success"] is True
+        mock_analytics_engine.track_llm_call.assert_not_awaited()
+        mock_analytics_engine.track_token_usage.assert_not_awaited()
+
+
+class TestBatchFailure:
+    """When one input fails, no other call of the batch is left running."""
+
+    async def test_failure_is_raised_after_the_other_calls_finish(
+        self, llm_program_with_mocks, mock_openai_response, sample_inputs
+    ):
+        program = llm_program_with_mocks
+
+        async def create(**kwargs):
+            if "bad" in kwargs["messages"][1]["content"]:
+                raise RuntimeError("rate limited")
+            await asyncio.sleep(0.05)
+            return mock_openai_response
+
+        program.client.chat.completions.create.side_effect = create
+
+        with pytest.raises(LLMProgramError, match="rate limited"):
+            await program.batch_process([{"text": "bad"}, sample_inputs])
+
+        # The answer of the other call was received and cached.
+        assert program.get_metrics()["total_calls"] == 1
+        assert len(program._local_cache) == 1

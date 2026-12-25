@@ -1,5 +1,6 @@
 """Integration tests for CLI functionality."""
 
+import io
 import json
 import sqlite3
 import sys
@@ -461,6 +462,40 @@ class TestMainCLI:
                 main()
                 mock_run.assert_called_once()
 
+    @pytest.mark.parametrize("source", ["--input-json", "stdin"])
+    @pytest.mark.parametrize("payload", ["{bad", "", '{\n"text": }'])
+    def test_main_invalid_json(self, source, payload, monkeypatch, capsys):
+        """Malformed inline/stdin JSON exits before starting program execution."""
+        argv = ["llmprogram", "run", "p.yaml"]
+        if source == "--input-json":
+            argv.extend([source, payload])
+        monkeypatch.setattr(sys, "argv", argv)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
+        with patch("llmprogram.cli.run_program") as run:
+            with pytest.raises(SystemExit) as exc:
+                main()
+        assert exc.value.code != 0
+        run.assert_not_called()
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert f"{source} is not valid JSON:" in captured.err
+        assert "line " in captured.err
+        assert "column " in captured.err
+        assert "Traceback" not in captured.err
+
+    @pytest.mark.parametrize("source", ["--input-json", "stdin"])
+    @pytest.mark.parametrize("payload", [{"text": "Hello"}, [{"text": "Hello"}]])
+    def test_main_valid_json(self, source, payload, monkeypatch):
+        """Valid objects and batches reach the async program unchanged."""
+        argv = ["llmprogram", "run", "p.yaml"]
+        if source == "--input-json":
+            argv.extend([source, json.dumps(payload)])
+        monkeypatch.setattr(sys, "argv", argv)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+        with patch("llmprogram.cli.run_program", new_callable=AsyncMock) as run:
+            main()
+        run.assert_awaited_once_with("p.yaml", payload, None, False)
+
     def test_main_generate_yaml_command(self):
         """Test main CLI generate-yaml command."""
         description = "A test program"
@@ -471,3 +506,48 @@ class TestMainCLI:
             with patch("llmprogram.cli.asyncio.run") as mock_run:
                 main()
                 mock_run.assert_called_once()
+
+
+class TestRunProviderOptions:
+    """``run`` can use another provider and turn caching off."""
+
+    @pytest.fixture
+    def program_class(self):
+        with patch("llmprogram.cli.LLMProgram") as program_class:
+            program = AsyncMock(return_value={"result": "ok"})
+            program.batch_process.return_value = [{"result": "ok"}]
+            program_class.return_value.__aenter__.return_value = program
+            yield program_class
+
+    @pytest.mark.parametrize("inputs", ['{"text": "hi"}', '[{"text": "hi"}]'])
+    def test_options_reach_the_program(
+        self, monkeypatch, sample_program_yaml, program_class, inputs
+    ):
+        options = ["--base-url", "http://localhost:11434/v1", "--api-key", "ollama", "--no-cache"]
+        options += ["--redis-url", "redis://cache:6379"]
+        argv = ["llmprogram", "run", str(sample_program_yaml), "--input-json", inputs, *options]
+        monkeypatch.setattr(sys, "argv", argv)
+
+        main()
+
+        program_class.assert_called_once_with(
+            str(sample_program_yaml),
+            enable_cache=False,
+            api_key="ollama",
+            base_url="http://localhost:11434/v1",
+            redis_url="redis://cache:6379",
+        )
+
+    def test_defaults_are_unchanged(self, monkeypatch, sample_program_yaml, program_class):
+        argv = ["llmprogram", "run", str(sample_program_yaml), "--input-json", '{"text": "hi"}']
+        monkeypatch.setattr(sys, "argv", argv)
+
+        main()
+
+        program_class.assert_called_once_with(
+            str(sample_program_yaml),
+            enable_cache=True,
+            api_key=None,
+            base_url=None,
+            redis_url="redis://localhost:6379",
+        )

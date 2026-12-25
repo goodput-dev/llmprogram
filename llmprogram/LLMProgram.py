@@ -170,6 +170,9 @@ class LLMValidationError(LLMProgramError):
 class RedisCacheManager:
     """Manages caching of LLM responses using Redis."""
 
+    # Seconds to wait after a failed connection before trying again.
+    retry_interval = 60.0
+
     def __init__(self, redis_url: str = "redis://localhost:6379", ttl: int = 3600):
         """Initialize Redis cache manager.
 
@@ -181,10 +184,18 @@ class RedisCacheManager:
         self.ttl = ttl
         self._redis: Redis | None = None
         self._initialized = False
+        self._retry_at = 0.0
+        self._connect_lock = asyncio.Lock()
 
     async def _ensure_connection(self) -> None:
-        """Ensure Redis connection is established."""
-        if not self._initialized:
+        """Ensure Redis connection is established.
+
+        After a failed attempt, the cache stays off for ``retry_interval`` seconds.
+        """
+        # The lock makes calls that start together share one attempt.
+        async with self._connect_lock:
+            if self._initialized or time.monotonic() < self._retry_at:
+                return
             try:
                 self._redis = Redis.from_url(self.redis_url)
                 # Test the connection
@@ -196,7 +207,7 @@ class RedisCacheManager:
                     f"Failed to connect to Redis: {str(e)}. Continuing without Redis cache."
                 )
                 self._redis = None
-                self._initialized = False
+                self._retry_at = time.monotonic() + self.retry_interval
 
     def _generate_cache_key(
         self,
@@ -372,7 +383,7 @@ class LLMProgram:
         ) / self.metrics["total_calls"]
 
         # Update token usage and cost if available
-        if hasattr(response, "usage"):
+        if response.usage is not None:
             self.metrics["total_tokens"] += response.usage.total_tokens
             # Approximate cost calculation (adjust rates as needed)
             cost_per_1k_tokens = 0.002  # Example rate
@@ -546,7 +557,10 @@ class LLMProgram:
             self._local_cache_timestamps[cache_key] = time.time()
 
     async def batch_process(self, inputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Process multiple inputs in parallel."""
+        """Process multiple inputs in parallel.
+
+        If one input fails, its error is raised after the other calls have finished.
+        """
 
         async def process_single(input_data: dict[str, Any]) -> dict[str, Any]:
             return await self.__call__(**input_data)
@@ -556,8 +570,13 @@ class LLMProgram:
 
         # Process inputs in parallel
         tasks = [process_single(input_data) for input_data in inputs]
-        results = await asyncio.gather(*tasks)
-        return results
+        # By default, gather raises at once and leaves the other calls running,
+        # even after the program is closed.
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+        return cast(list[dict[str, Any]], results)
 
     def _tool_params(self) -> list[ChatCompletionToolParam]:
         """Function schemas for the API; the local callback is not sent."""
@@ -677,7 +696,7 @@ class LLMProgram:
 
             # Add usage information to the result
             response_metadata = {}
-            if hasattr(response, "usage"):
+            if response.usage is not None:
                 response_metadata["usage"] = {
                     "completion_tokens": response.usage.completion_tokens,
                     "prompt_tokens": response.usage.prompt_tokens,
@@ -702,7 +721,7 @@ class LLMProgram:
             )
 
             # Track LLM call and token usage if available
-            if hasattr(response, "usage"):
+            if response.usage is not None:
                 await analytics_engine.track_llm_call(
                     program_name=program_name,
                     model_name=self.config["model"]["name"],

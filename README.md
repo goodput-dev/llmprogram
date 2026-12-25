@@ -226,6 +226,10 @@ llmprogram run program.yaml --inputs inputs.json --output result.json
 *   `program_path`: The path to the program YAML file.
 *   `--inputs`, `-i`: Path to JSON/YAML file containing inputs.
 *   `--input-json`: JSON string of inputs.
+*   `--base-url`: Base URL of an OpenAI-compatible provider, such as `http://localhost:11434/v1` for Ollama.
+*   `--api-key`: API key (default: the `OPENAI_API_KEY` environment variable, which is safer).
+*   `--no-cache`: Turn off response caching.
+*   `--redis-url`: Redis URL for caching (default: `redis://localhost:6379`).
 *   `--output`, `-o`: Path to output file (default: stdout).
 *   `--stream`, `-s`: Print content as it arrives. For programs with tools, the CLI prints `Tool '<name>' result: ...` or `Tool '<name>' error: ...` before the final answer. Only content goes into the output file.
 

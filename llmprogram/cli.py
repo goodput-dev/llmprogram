@@ -70,8 +70,12 @@ async def run_program(
     inputs: str | dict[str, Any] | list[dict[str, Any]],
     output_path: str | None = None,
     stream: bool = False,
+    **program_options: Any,
 ) -> None:
-    """Run an LLM program with the given inputs."""
+    """Run an LLM program with the given inputs.
+
+    ``program_options`` are passed to ``LLMProgram``.
+    """
     try:
         # Validate program path exists
         if not Path(program_path).exists():
@@ -82,11 +86,11 @@ async def run_program(
         # If inputs is a list, run in batch mode
         if isinstance(loaded, list):
             print(f"Running batch processing with {len(loaded)} inputs...")
-            async with LLMProgram(program_path) as program:
+            async with LLMProgram(program_path, **program_options) as program:
                 results: Any = await program.batch_process(loaded)
         else:
             # Run in single mode
-            async with LLMProgram(program_path) as program:
+            async with LLMProgram(program_path, **program_options) as program:
                 if stream:
                     print("Streaming response:")
                     streamed: list[Any] = []
@@ -571,6 +575,14 @@ def main() -> None:
     parser_run.add_argument("--output", "-o", help="Path to output file (default: stdout).")
     parser_run.add_argument("--stream", "-s", action="store_true", help="Stream the response.")
     parser_run.add_argument("--input-json", help="JSON string of inputs.")
+    parser_run.add_argument("--base-url", help="Base URL of an OpenAI-compatible provider.")
+    parser_run.add_argument("--api-key", help="API key (default: OPENAI_API_KEY env var).")
+    parser_run.add_argument("--no-cache", action="store_true", help="Turn off response caching.")
+    parser_run.add_argument(
+        "--redis-url",
+        default="redis://localhost:6379",
+        help="Redis URL for caching (default: %(default)s).",
+    )
 
     # generate-yaml command
     parser_generate_yaml = subparsers.add_parser(
@@ -703,17 +715,35 @@ def main() -> None:
     elif args.command == "run":
         # Handle inputs
         inputs = {}
-        if args.input_json:
-            inputs = json.loads(args.input_json)
-        elif args.inputs:
-            inputs = args.inputs  # Will be loaded in run_program
-        else:
-            # Try to read from stdin if no input file is provided
-            if not sys.stdin.isatty():
+        source = "--input-json" if args.input_json is not None else "stdin"
+        try:
+            if args.input_json is not None:
+                inputs = json.loads(args.input_json)
+            elif args.inputs:
+                inputs = args.inputs  # Will be loaded in run_program
+            elif not sys.stdin.isatty():
                 inputs = json.load(sys.stdin)
+        except json.JSONDecodeError as exc:
+            print(
+                f"Error: {source} is not valid JSON: {exc.msg} "
+                f"(line {exc.lineno} column {exc.colno})",
+                file=sys.stderr,
+            )
+            sys.exit(1)
 
         # Run the program
-        asyncio.run(run_program(args.program_path, inputs, args.output, args.stream))
+        asyncio.run(
+            run_program(
+                args.program_path,
+                inputs,
+                args.output,
+                args.stream,
+                enable_cache=not args.no_cache,
+                api_key=args.api_key,
+                base_url=args.base_url,
+                redis_url=args.redis_url,
+            )
+        )
     elif args.command == "generate-yaml":
         # Generate YAML program
         asyncio.run(
