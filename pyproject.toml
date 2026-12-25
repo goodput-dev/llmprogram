@@ -59,7 +59,7 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry.scripts]
 llmprogram = "llmprogram.cli:main"
-llmprogram-web = "llmprogram.web:run_server"
+llmprogram-web = "llmprogram.web:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
