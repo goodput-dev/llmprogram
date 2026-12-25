@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, create_model
 
 from llmprogram.analytics import get_analytics_engine
-from llmprogram.LLMProgram import LLMProgram
+from llmprogram.LLMProgram import LLMInputValidationError, LLMProgram
 from llmprogram.program_files import program_files
 
 
@@ -222,6 +222,8 @@ def create_app(
             # Run the program
             result = await program(**inputs)
             return ProgramResponse(result=result)
+        except LLMInputValidationError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Error running program: {e}") from e
 

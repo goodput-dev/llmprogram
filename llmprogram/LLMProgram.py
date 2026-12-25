@@ -168,6 +168,12 @@ class LLMValidationError(LLMProgramError):
     pass
 
 
+class LLMInputValidationError(LLMValidationError):
+    """Exception raised when the inputs do not match the program's input schema."""
+
+    pass
+
+
 class RedisCacheManager:
     """Manages caching of LLM responses using Redis."""
 
@@ -376,7 +382,7 @@ class LLMProgram:
         try:
             validate(instance=input_data, schema=self.config["input_schema"])
         except JsonSchemaValidationError as e:
-            raise LLMValidationError(f"Input validation failed: {str(e)}") from e
+            raise LLMInputValidationError(f"Input validation failed: {str(e)}") from e
 
     def _validate_output(self, output_data: dict[str, Any]) -> None:
         """Validate output data against the output schema."""

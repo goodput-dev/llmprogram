@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Without a reachable Redis, the cache stops retrying the connection on every call (#38).
 - Calls no longer fail when the provider returns no token usage (#35).
 - When one input fails, `batch_process` waits for its other calls instead of leaving them running (#54).
+- The web service returns 422 for inputs that fail the input schema, instead of 500 (#39).
 
 ## [0.1.2] - 2025-08-12
 

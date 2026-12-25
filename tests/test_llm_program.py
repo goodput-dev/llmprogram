@@ -8,7 +8,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from llmprogram import LLMProgram
-from llmprogram.LLMProgram import LLMProgramError, LLMValidationError, RedisCacheManager
+from llmprogram.LLMProgram import (
+    LLMInputValidationError,
+    LLMProgramError,
+    LLMValidationError,
+    RedisCacheManager,
+)
 
 # The package re-exports the class under the module name, so patch via the module.
 llmprogram_module = importlib.import_module("llmprogram.LLMProgram")
@@ -558,3 +563,20 @@ class TestBatchFailure:
         # The answer of the other call was received and cached.
         assert program.get_metrics()["total_calls"] == 1
         assert len(program._local_cache) == 1
+
+
+class TestValidationErrorTypes:
+    """Callers can tell a bad input from a bad answer of the model."""
+
+    async def test_input_and_output_failures_differ(
+        self, llm_program_with_mocks, mock_openai_response, sample_inputs
+    ):
+        program = llm_program_with_mocks
+
+        with pytest.raises(LLMInputValidationError, match="Input validation failed"):
+            await program(text=5)
+
+        mock_openai_response.choices[0].message.content = '{"wrong": "field"}'
+        with pytest.raises(LLMValidationError, match="Output validation failed") as error:
+            await program(**sample_inputs)
+        assert not isinstance(error.value, LLMInputValidationError)

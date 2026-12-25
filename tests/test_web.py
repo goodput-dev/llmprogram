@@ -6,6 +6,11 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
+from llmprogram.LLMProgram import (
+    LLMInputValidationError,
+    LLMProgramError,
+    LLMValidationError,
+)
 from llmprogram.web import create_app, load_programs_from_directory
 
 
@@ -402,3 +407,25 @@ class TestPydanticModelGeneration:
         assert instance.data == {"key": "value"}
         assert instance.items == [1, 2, 3]
         assert instance.unknown == "anything"
+
+
+class TestRunErrorStatus:
+    """The status says whether the request or the server is at fault."""
+
+    @pytest.mark.parametrize(
+        ("error", "status"),
+        [
+            (LLMInputValidationError("Input validation failed: 5 is not of type 'string'"), 422),
+            (LLMValidationError("Output validation failed: 'result' is a required property"), 500),
+            (LLMProgramError("LLM program execution failed: timeout"), 500),
+        ],
+    )
+    def test_run_error_status(self, temp_dir, error, status):
+        program = AsyncMock(side_effect=error)
+        with patch("llmprogram.web.load_programs_from_directory", return_value={"p": program}):
+            client = TestClient(create_app(str(temp_dir)))
+
+        response = client.post("/programs/p/run", json={"inputs": {"text": 5}})
+
+        assert response.status_code == status
+        assert str(error) in response.json()["detail"]
