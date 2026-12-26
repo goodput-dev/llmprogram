@@ -58,19 +58,19 @@ async def hermetic_environment(monkeypatch, tmp_path):
       because outbound TCP connections are refused.
     - The working directory is a temporary directory, so default database files
       (analytics DuckDB, SQLite logs) never land in the repository.
-    - The global analytics engine starts empty and is closed afterwards.
+    - The shared analytics engines start empty and are closed afterwards.
     """
     monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(socket.socket, "connect", _guarded_connect)
     monkeypatch.setattr(socket.socket, "connect_ex", _guarded_connect_ex)
     monkeypatch.setattr(socket, "socketpair", _allowed_socketpair)
-    monkeypatch.setattr(analytics, "_analytics_engine", None)
+    engines = {}
+    monkeypatch.setattr(analytics, "_analytics_engines", engines)
     yield
-    engine = analytics._analytics_engine
-    if isinstance(engine, AnalyticsEngine):
-        await engine.close()
-    analytics._analytics_engine = None
+    for engine in engines.values():
+        if isinstance(engine, AnalyticsEngine):
+            await engine.close()
 
 
 @pytest.fixture

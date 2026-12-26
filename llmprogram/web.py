@@ -8,7 +8,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, create_model
 
-from llmprogram.analytics import get_analytics_engine
+from llmprogram.analytics import DEFAULT_ANALYTICS_DB_PATH, get_analytics_engine
 from llmprogram.LLMProgram import LLMProgram
 from llmprogram.program_files import program_files
 
@@ -120,12 +120,14 @@ def create_pydantic_model_from_schema(schema: dict[str, Any], model_name: str) -
     return create_model(model_name, **fields)
 
 
-def load_programs_from_directory(directory: str) -> dict[str, LLMProgram]:
+def load_programs_from_directory(
+    directory: str, analytics_db_path: str = DEFAULT_ANALYTICS_DB_PATH
+) -> dict[str, LLMProgram]:
     """Load all LLM programs from a directory of YAML files."""
     programs = {}
     for path in program_files(directory):
         try:
-            programs[path.stem] = LLMProgram(str(path))
+            programs[path.stem] = LLMProgram(str(path), analytics_db_path=analytics_db_path)
         except Exception as e:
             print(f"Warning: Could not load program from {path}: {e}")
 
@@ -138,7 +140,7 @@ def create_app(
     """Create a FastAPI app with endpoints for all programs in the directory."""
     # Load programs
     try:
-        programs = load_programs_from_directory(programs_directory)
+        programs = load_programs_from_directory(programs_directory, analytics_db_path)
     except Exception as e:
         print(f"Error loading programs: {e}")
         programs = {}

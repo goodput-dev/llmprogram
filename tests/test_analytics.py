@@ -364,6 +364,19 @@ class TestGlobalAnalyticsEngine:
             # Should create two instances
             assert mock_engine_class.call_count == 2
 
+    @pytest.mark.asyncio
+    async def test_get_analytics_engine_uses_requested_path(self, tmp_path, monkeypatch):
+        """Test that an engine for one file is not returned for another."""
+        monkeypatch.chdir(tmp_path)
+        default = await get_analytics_engine()
+        other = await get_analytics_engine("other.duckdb")
+
+        assert default.db_path == "llmprogram_analytics.duckdb"
+        assert other.db_path == "other.duckdb"
+        assert await get_analytics_engine() is default
+        # The same file under another name shares one engine.
+        assert await get_analytics_engine(str(tmp_path / "other.duckdb")) is other
+
 
 class TestAnalyticsIntegration:
     """Integration tests for analytics functionality."""
