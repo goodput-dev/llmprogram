@@ -178,7 +178,7 @@ class TestRunProgram:
             mock_program.assert_called_once_with(**inputs)
 
     @pytest.mark.asyncio
-    async def test_run_program_batch_mode(self, sample_program_yaml):
+    async def test_run_program_batch_mode(self, sample_program_yaml, capsys):
         """Test running program in batch mode."""
         inputs = [{"text": "input 1"}, {"text": "input 2"}]
 
@@ -190,6 +190,10 @@ class TestRunProgram:
             mock_program_class.return_value = mock_program
 
             await run_program(str(sample_program_yaml), inputs)
+
+            captured = capsys.readouterr()
+            assert json.loads(captured.out) == [{"result": "1"}, {"result": "2"}]
+            assert "Running batch processing with 2 inputs..." in captured.err
 
             mock_program_class.assert_called_once_with(str(sample_program_yaml))
             mock_program.batch_process.assert_called_once_with(inputs)

@@ -84,14 +84,14 @@ async def run_program(
 
         # If inputs is a list, run in batch mode
         if isinstance(loaded, list):
-            print(f"Running batch processing with {len(loaded)} inputs...")
+            print(f"Running batch processing with {len(loaded)} inputs...", file=sys.stderr)
             async with LLMProgram(program_path, **program_options) as program:
                 results: Any = await program.batch_process(loaded)
         else:
             # Run in single mode
             async with LLMProgram(program_path, **program_options) as program:
                 if stream:
-                    print("Streaming response:")
+                    print("Streaming response:", file=sys.stderr)
                     streamed: list[Any] = []
                     async for chunk in program.stream(**loaded):
                         if chunk["type"] == "content":
@@ -109,7 +109,7 @@ async def run_program(
         if output_path:
             with open(output_path, "w") as f:
                 json.dump(results, f, indent=2)
-            print(f"Results saved to {output_path}")
+            print(f"Results saved to {output_path}", file=sys.stderr)
         else:
             if not stream:
                 print(json.dumps(results, indent=2))
