@@ -11,7 +11,6 @@ from llmprogram.LLMProgram import (
     LLMProgramError,
     LLMValidationError,
 )
-from llmprogram.web import create_app, load_programs_from_directory
 from llmprogram.web import create_app, load_programs_from_directory, main
 
 
