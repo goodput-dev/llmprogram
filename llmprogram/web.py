@@ -1,5 +1,6 @@
 """Web service module for exposing LLM programs as FastAPI endpoints."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Optional
@@ -297,6 +298,7 @@ def run_server(
     reload: bool = False,
 ) -> None:
     """Run the FastAPI server."""
+    logging.basicConfig(level=logging.INFO)
     app = create_app(programs_directory, analytics_db_path)
     uvicorn.run(app, host=host, port=port, reload=reload)
 

@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import logging
 import sqlite3
 import sys
 import tempfile
@@ -552,6 +553,7 @@ def validate_dataset(file_path: str) -> None:
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser(description="LLM Program CLI")
     subparsers = parser.add_subparsers(dest="command")
 

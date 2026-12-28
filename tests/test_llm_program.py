@@ -3,6 +3,8 @@
 import asyncio
 import importlib
 import json
+import subprocess
+import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -464,6 +466,21 @@ class TestToolCalls:
                 "content": json.dumps({"error": "Tool unknown not found"}),
             },
         ]
+
+
+def test_import_does_not_configure_root_logger():
+    """Importing llmprogram must not install handlers on the root logger."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import logging, llmprogram; print(len(logging.getLogger().handlers))",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "0"
 
 
 class TestRedisUnavailable:
