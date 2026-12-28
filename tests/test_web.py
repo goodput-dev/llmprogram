@@ -58,7 +58,7 @@ class TestLoadProgramsFromDirectory:
 
         with patch("llmprogram.web.LLMProgram") as mock_program_class:
 
-            def side_effect(path):
+            def side_effect(path, **kwargs):
                 if "invalid" in path:
                     raise Exception("Invalid YAML")
                 return MagicMock()
@@ -69,6 +69,15 @@ class TestLoadProgramsFromDirectory:
         # Should only load the valid program
         assert len(programs) == 1
         assert "valid" in programs
+
+    def test_create_app_passes_analytics_path_to_programs(self, temp_dir, sample_program_config):
+        """Test that programs write analytics to the file the endpoints read."""
+        with open(temp_dir / "program1.yaml", "w") as f:
+            yaml.dump(sample_program_config, f)
+
+        app = create_app(str(temp_dir), "custom.duckdb")
+
+        assert app.state.programs["program1"].analytics_db_path == "custom.duckdb"
 
 
 class TestWebAPI:

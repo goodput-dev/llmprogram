@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import os
 import time
 from datetime import datetime
 from typing import Any
@@ -18,11 +19,13 @@ except ImportError:  # pragma: no cover - duckdb is a declared dependency
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_ANALYTICS_DB_PATH = "llmprogram_analytics.duckdb"
+
 
 class AnalyticsEngine:
     """Event-driven analytics engine using DuckDB."""
 
-    def __init__(self, db_path: str = "llmprogram_analytics.duckdb") -> None:
+    def __init__(self, db_path: str = DEFAULT_ANALYTICS_DB_PATH) -> None:
         """Initialize the analytics engine.
 
         Args:
@@ -477,21 +480,20 @@ class AnalyticsEngine:
             pass
 
 
-# Global analytics engine instance
-_analytics_engine: AnalyticsEngine | None = None
+# Shared analytics engines, one per database file
+_analytics_engines: dict[str, AnalyticsEngine] = {}
 
 
-async def get_analytics_engine(db_path: str = "llmprogram_analytics.duckdb") -> AnalyticsEngine:
-    """Get the global analytics engine instance."""
-    global _analytics_engine
-    if _analytics_engine is None:
-        _analytics_engine = AnalyticsEngine(db_path)
-    return _analytics_engine
+async def get_analytics_engine(db_path: str = DEFAULT_ANALYTICS_DB_PATH) -> AnalyticsEngine:
+    """Get the shared analytics engine for a database file."""
+    key = os.path.abspath(db_path)
+    if key not in _analytics_engines:
+        _analytics_engines[key] = AnalyticsEngine(db_path)
+    return _analytics_engines[key]
 
 
 async def close_analytics_engine() -> None:
-    """Close the global analytics engine."""
-    global _analytics_engine
-    if _analytics_engine is not None:
-        await _analytics_engine.close()
-        _analytics_engine = None
+    """Close all shared analytics engines."""
+    while _analytics_engines:
+        _, engine = _analytics_engines.popitem()
+        await engine.close()

@@ -26,7 +26,7 @@ from openai.types.chat.completion_create_params import ResponseFormat
 from openai.types.shared_params import FunctionDefinition
 from redis.asyncio import Redis
 
-from llmprogram.analytics import get_analytics_engine
+from llmprogram.analytics import DEFAULT_ANALYTICS_DB_PATH, get_analytics_engine
 
 # Library code only creates its logger; the CLI and web entry points configure logging.
 logger = logging.getLogger(__name__)
@@ -291,6 +291,7 @@ class LLMProgram:
         tools: list[dict[str, Any]] | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
+        analytics_db_path: str = DEFAULT_ANALYTICS_DB_PATH,
     ) -> None:
         """Initialize an LLM program from a YAML file.
 
@@ -303,10 +304,12 @@ class LLMProgram:
             tools: Optional list of tools/functions available to the LLM
             api_key: OpenAI API key. Defaults to OPENAI_API_KEY env var.
             base_url: OpenAI base URL. Useful for custom endpoints like Ollama.
+            analytics_db_path: Path to the DuckDB file that analytics are written to
         """
         if max_workers < 1:
             raise ValueError("max_workers must be at least 1")
         self.program_path = program_path
+        self.analytics_db_path = analytics_db_path
         self.config = self._load_config()
         self.client = AsyncOpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"), base_url=base_url)
         self.cache_manager = RedisCacheManager(redis_url, cache_ttl) if enable_cache else None
@@ -522,7 +525,7 @@ class LLMProgram:
         """Track analytics for cache hits."""
         try:
             execution_time = time.time() - start_time
-            analytics_engine = await get_analytics_engine()
+            analytics_engine = await get_analytics_engine(self.analytics_db_path)
             program_name = Path(self.program_path).stem
             await analytics_engine.track_llm_call(
                 program_name=program_name,
@@ -717,7 +720,7 @@ class LLMProgram:
             self._update_metrics(response, execution_time)
 
             # Track analytics
-            analytics_engine = await get_analytics_engine()
+            analytics_engine = await get_analytics_engine(self.analytics_db_path)
             program_name = Path(self.program_path).stem
 
             # Track program usage
@@ -789,7 +792,7 @@ class LLMProgram:
             # Track analytics for failed execution
             try:
                 execution_time = time.time() - start_time
-                analytics_engine = await get_analytics_engine()
+                analytics_engine = await get_analytics_engine(self.analytics_db_path)
                 program_name = Path(self.program_path).stem
                 await analytics_engine.track_program_usage(
                     program_name=program_name,
