@@ -1,5 +1,6 @@
 """Web service module for exposing LLM programs as FastAPI endpoints."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Optional
@@ -299,11 +300,13 @@ def run_server(
     reload: bool = False,
 ) -> None:
     """Run the FastAPI server."""
+    logging.basicConfig(level=logging.INFO)
     app = create_app(programs_directory, analytics_db_path)
     uvicorn.run(app, host=host, port=port, reload=reload)
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> None:
+    """Console-script entry point for ``llmprogram-web``."""
     import argparse
 
     parser = argparse.ArgumentParser(description="Run LLM Program web service")
@@ -319,7 +322,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8000, help="Port to bind the server to")
     parser.add_argument("--reload", action="store_true", help="Enable auto-reload on code changes")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     run_server(
         programs_directory=args.directory,
         analytics_db_path=args.analytics_db,
@@ -327,3 +330,7 @@ if __name__ == "__main__":
         port=args.port,
         reload=args.reload,
     )
+
+
+if __name__ == "__main__":
+    main()

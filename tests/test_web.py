@@ -12,6 +12,7 @@ from llmprogram.LLMProgram import (
     LLMValidationError,
 )
 from llmprogram.web import create_app, load_programs_from_directory
+from llmprogram.web import create_app, load_programs_from_directory, main
 
 
 class TestLoadProgramsFromDirectory:
@@ -429,3 +430,38 @@ class TestRunErrorStatus:
 
         assert response.status_code == status
         assert str(error) in response.json()["detail"]
+
+
+class TestWebMain:
+    def test_main_passes_flags_to_run_server(self):
+        with patch("llmprogram.web.run_server") as mock_run:
+            main(
+                [
+                    "--directory",
+                    "d",
+                    "--host",
+                    "0.0.0.0",
+                    "--port",
+                    "9000",
+                    "--analytics-db",
+                    "a.duckdb",
+                ]
+            )
+        mock_run.assert_called_once_with(
+            programs_directory="d",
+            analytics_db_path="a.duckdb",
+            host="0.0.0.0",
+            port=9000,
+            reload=False,
+        )
+
+    def test_main_defaults(self):
+        with patch("llmprogram.web.run_server") as mock_run:
+            main([])
+        mock_run.assert_called_once_with(
+            programs_directory="examples",
+            analytics_db_path="llmprogram_analytics.duckdb",
+            host="127.0.0.1",
+            port=8000,
+            reload=False,
+        )

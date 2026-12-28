@@ -279,6 +279,9 @@ template: |
 
 ## Analytics and Monitoring
 
+For a standalone SQLite example that counts `program_logs` rows by UTC date without starting a model or service, see
+[Count program logs by UTC date with SQLite](sqlite-utc-daily-count.md).
+
 ### View Analytics
 ```bash
 # Show all analytics

@@ -21,15 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `llmprogram-web` command honours `--directory`, `--host`, `--port` and `--analytics-db` (#32).
+
 - `response_format`, `temperature` and `max_tokens` are optional, and missing required fields are reported by name (#42).
 - Invalid `--input-json` or stdin JSON gives an error message instead of a traceback (#43).
 - Streamed tool calls are buffered, and the answer is streamed after the tool results (#9).
 - Cache hits return a fresh `log_id` and a copy of the cached result (#15).
 - The cache key includes the program, so an edited YAML file no longer serves stale answers (#21).
+- Importing `llmprogram` no longer configures the root logger (#37).
 - Without a reachable Redis, the cache stops retrying the connection on every call (#38).
 - Calls no longer fail when the provider returns no token usage (#35).
 - When one input fails, `batch_process` waits for its other calls instead of leaving them running (#54).
 - The web service returns 422 for inputs that fail the input schema, instead of 500 (#39).
+- `batch_process` respects `max_workers` instead of sending every request at once (#36).
 
 ## [0.1.2] - 2025-08-12
 
