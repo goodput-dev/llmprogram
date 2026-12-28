@@ -6,7 +6,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from llmprogram.web import create_app, load_programs_from_directory
+from llmprogram.web import create_app, load_programs_from_directory, main
 
 
 class TestLoadProgramsFromDirectory:
@@ -402,3 +402,38 @@ class TestPydanticModelGeneration:
         assert instance.data == {"key": "value"}
         assert instance.items == [1, 2, 3]
         assert instance.unknown == "anything"
+
+
+class TestWebMain:
+    def test_main_passes_flags_to_run_server(self):
+        with patch("llmprogram.web.run_server") as mock_run:
+            main(
+                [
+                    "--directory",
+                    "d",
+                    "--host",
+                    "0.0.0.0",
+                    "--port",
+                    "9000",
+                    "--analytics-db",
+                    "a.duckdb",
+                ]
+            )
+        mock_run.assert_called_once_with(
+            programs_directory="d",
+            analytics_db_path="a.duckdb",
+            host="0.0.0.0",
+            port=9000,
+            reload=False,
+        )
+
+    def test_main_defaults(self):
+        with patch("llmprogram.web.run_server") as mock_run:
+            main([])
+        mock_run.assert_called_once_with(
+            programs_directory="examples",
+            analytics_db_path="llmprogram_analytics.duckdb",
+            host="127.0.0.1",
+            port=8000,
+            reload=False,
+        )
