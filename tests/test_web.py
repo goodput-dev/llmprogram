@@ -1,5 +1,6 @@
 """Tests for web API functionality."""
 
+import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -465,10 +466,15 @@ class TestWebMain:
             reload=False,
         )
 
-    def test_run_server_reload_passes_import_string_factory(self, monkeypatch):
-        from llmprogram.web import run_server
+    def test_run_server_reload_passes_import_string_factory(self):
+        from llmprogram.web import (
+            _ENV_ANALYTICS_DB,
+            _ENV_PROGRAMS_DIR,
+            run_server,
+        )
 
         with (
+            patch.dict("os.environ", {}),
             patch("llmprogram.web.uvicorn.run") as mock_uvicorn_run,
             patch("llmprogram.web.create_app") as mock_create_app,
         ):
@@ -479,6 +485,8 @@ class TestWebMain:
                 port=9001,
                 reload=True,
             )
+            assert os.environ[_ENV_PROGRAMS_DIR] == "my_programs"
+            assert os.environ[_ENV_ANALYTICS_DB] == "my.duckdb"
 
         mock_create_app.assert_not_called()
         mock_uvicorn_run.assert_called_once()
@@ -494,6 +502,7 @@ class TestWebMain:
 
     def test_run_server_without_reload_passes_app_instance(self, temp_dir):
         from fastapi import FastAPI
+
         from llmprogram.web import run_server
 
         with (
