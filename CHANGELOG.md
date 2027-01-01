@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `llmprogram-web --reload` no longer exits immediately (#33).
 - The `llmprogram-web` command honours `--directory`, `--host`, `--port` and `--analytics-db` (#32).
 
 - `response_format`, `temperature` and `max_tokens` are optional, and missing required fields are reported by name (#42).

@@ -464,3 +464,63 @@ class TestWebMain:
             port=8000,
             reload=False,
         )
+
+    def test_run_server_reload_passes_import_string_factory(self, monkeypatch):
+        from llmprogram.web import run_server
+
+        with (
+            patch("llmprogram.web.uvicorn.run") as mock_uvicorn_run,
+            patch("llmprogram.web.create_app") as mock_create_app,
+        ):
+            run_server(
+                programs_directory="my_programs",
+                analytics_db_path="my.duckdb",
+                host="0.0.0.0",
+                port=9001,
+                reload=True,
+            )
+
+        mock_create_app.assert_not_called()
+        mock_uvicorn_run.assert_called_once()
+        app_arg = mock_uvicorn_run.call_args.args[0]
+        assert isinstance(app_arg, str)
+        assert app_arg == "llmprogram.web:app_from_env"
+        assert mock_uvicorn_run.call_args.kwargs == {
+            "host": "0.0.0.0",
+            "port": 9001,
+            "reload": True,
+            "factory": True,
+        }
+
+    def test_run_server_without_reload_passes_app_instance(self, temp_dir):
+        from fastapi import FastAPI
+        from llmprogram.web import run_server
+
+        with (
+            patch("llmprogram.web.load_programs_from_directory", return_value={}),
+            patch("llmprogram.web.uvicorn.run") as mock_uvicorn_run,
+        ):
+            run_server(programs_directory=str(temp_dir), reload=False)
+
+        mock_uvicorn_run.assert_called_once()
+        assert isinstance(mock_uvicorn_run.call_args.args[0], FastAPI)
+        assert mock_uvicorn_run.call_args.kwargs == {
+            "host": "127.0.0.1",
+            "port": 8000,
+            "reload": False,
+        }
+
+    def test_app_from_env_uses_configured_env_vars(self, monkeypatch):
+        from llmprogram.web import (
+            _ENV_ANALYTICS_DB,
+            _ENV_PROGRAMS_DIR,
+            app_from_env,
+        )
+
+        monkeypatch.setenv(_ENV_PROGRAMS_DIR, "custom_dir")
+        monkeypatch.setenv(_ENV_ANALYTICS_DB, "custom.duckdb")
+
+        with patch("llmprogram.web.create_app") as mock_create_app:
+            app_from_env()
+
+        mock_create_app.assert_called_once_with("custom_dir", "custom.duckdb")
