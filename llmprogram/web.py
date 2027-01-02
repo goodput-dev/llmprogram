@@ -1,6 +1,7 @@
 """Web service module for exposing LLM programs as FastAPI endpoints."""
 
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Optional
@@ -292,6 +293,17 @@ def create_app(
     return app
 
 
+_ENV_PROGRAMS_DIR = "LLMPROGRAM_WEB_DIRECTORY"
+_ENV_ANALYTICS_DB = "LLMPROGRAM_WEB_ANALYTICS_DB"
+
+
+def app_from_env() -> FastAPI:
+    """Build the FastAPI app from environment variables for uvicorn reload mode."""
+    programs_directory = os.environ.get(_ENV_PROGRAMS_DIR, "examples")
+    analytics_db_path = os.environ.get(_ENV_ANALYTICS_DB, "llmprogram_analytics.duckdb")
+    return create_app(programs_directory, analytics_db_path)
+
+
 def run_server(
     programs_directory: str = "examples",
     analytics_db_path: str = "llmprogram_analytics.duckdb",
@@ -301,8 +313,19 @@ def run_server(
 ) -> None:
     """Run the FastAPI server."""
     logging.basicConfig(level=logging.INFO)
+    if reload:
+        os.environ[_ENV_PROGRAMS_DIR] = programs_directory
+        os.environ[_ENV_ANALYTICS_DB] = analytics_db_path
+        uvicorn.run(
+            "llmprogram.web:app_from_env",
+            host=host,
+            port=port,
+            reload=True,
+            factory=True,
+        )
+        return
     app = create_app(programs_directory, analytics_db_path)
-    uvicorn.run(app, host=host, port=port, reload=reload)
+    uvicorn.run(app, host=host, port=port, reload=False)
 
 
 def main(argv: list[str] | None = None) -> None:
